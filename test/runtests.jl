@@ -487,6 +487,27 @@ end
 end
 
 @testset "Boundary Value Tests" begin
+    @testset "beta_lpdf and dirichlet_lpdf near the edges" begin
+        for x in (1e-300, 1e-100, 1e-20, 1e-10, 0.5, 1 - 1e-10, prevfloat(1.0)), α in (1e-5, 0.1, 1.0, 3.0), β in (1e-5, 0.1, 1.0, 3.0)
+            @test beta_lpdf(x, α, β) ≈ logpdf(Beta(α, β), x) rtol=1e-10 atol=1e-13
+        end
+        @test beta_lpdf(1.0, 2.0, 0.1) ≈ beta_lpdf(prevfloat(1.0), 2.0, 0.1)      # no false peak at 1
+        for x in ([1e-300, 1e-20, 0.3, 0.7], [1e-100, 1e-200, 1e-18, 1.0]), α in ([0.1, 0.2, 1.0, 3.0], [1e-5, 0.1, 0.1, 0.1])
+            @test dirichlet_lpdf(x, α) ≈ logpdf(Dirichlet(α), x) rtol=1e-10
+            @test dirichlet_lpdf(x, 0.1) ≈ logpdf(Dirichlet(4, 0.1), x) rtol=1e-10
+        end
+        @test dirichlet_lpdf([-0.1, 0.5, 0.6], 0.5) == dirichlet_lpdf([-0.1, 0.5, 0.6], [0.5, 0.5, 0.5]) == -Inf
+        # As for gamma: in the tail where x goes to 0, the slope is α
+        b = Model((θ, d) -> beta_lpdf(θ.x, 0.1, 0.3), (x = UnitInterval(),))
+        d1 = Model((θ, d) -> dirichlet_lpdf(θ.w, 0.1), (w = Simplex(4),))
+        d2 = Model((θ, d) -> dirichlet_lpdf(θ.w, d.α), (w = Simplex(4),), (; α = [0.1, 0.2, 0.3, 0.4]))
+        for m in (b, d1, d2), u in (-30.0, -40.0, -100.0, -300.0)
+            g = zeros(m.dim)
+            PhaseSkate.∇logp_reverse!(g, m, [u; zeros(m.dim - 1)])
+            @test g[1] ≈ 0.1 rtol=1e-8
+        end
+    end
+
     @testset "beta_lpdf at support boundaries" begin
         # At exact boundaries (0 and 1) — should be finite for α,β > 1
         @test isfinite(beta_lpdf(0.0, 2.0, 2.0))

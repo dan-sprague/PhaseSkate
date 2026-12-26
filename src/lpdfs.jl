@@ -19,6 +19,29 @@ function _loggamma(z)
 end
 
 """
+    _loggamma_shape(α)
+
+The same series as `_loggamma`, for shapes that may be close to 0. `_loggamma` subtracts 1 and adds it back, which
+loses a small argument. Needs `α ≥ _min_shape(typeof(α))`.
+"""
+@inline function _loggamma_shape(α)
+    t = α + 6.5
+    s = 0.99999999999980993 +
+        676.5203681218851      / α +
+       -1259.1392167224028     / (α + 1) +
+        771.32342877765313     / (α + 2) +
+       -176.61502916214059     / (α + 3) +
+        12.507343278686905     / (α + 4) +
+       -0.13857109526572012    / (α + 5) +
+        9.9843695780195716e-6  / (α + 6) +
+        1.5056327351493116e-7  / (α + 7)
+    return 0.5 * log(2π) + (α - 0.5) * log(t) - t + log(s)
+end
+
+"Smallest shape for which `_loggamma_shape` and its derivative do not overflow, about 1e-151."
+@inline _min_shape(::Type{T}) where T = 1024 * sqrt(floatmin(T))
+
+"""
     _logbeta(a, b)
 
 Log of the beta function via Lanczos log-gamma.
@@ -198,10 +221,9 @@ function gamma_lpdf(x, α, β)
     # Only guards against log(0). A larger bound such as `eps` would change the density: with a small
     # shape, x has real mass far below 1e-16.
     x_safe = max(x, floatmin(typeof(float(x))))
-    α_safe = max(α, floatmin(typeof(float(α))))
+    α_safe = max(α, _min_shape(typeof(float(α))))
     β_safe = max(β, floatmin(typeof(float(β))))
-    # log Γ(α) = log Γ(α + 1) - log(α), which stays accurate as α goes to 0
-    lp = α_safe * log(β_safe) - _loggamma(α_safe + 1) + log(α_safe) + (α_safe - 1) * log(x_safe) - β_safe * x_safe
+    lp = α_safe * log(β_safe) - _loggamma_shape(α_safe) + (α_safe - 1) * log(x_safe) - β_safe * x_safe
     return ifelse(x < 0, oftype(lp, -Inf), lp)      # not a branch: that made gradients slower
 end
 
@@ -423,10 +445,14 @@ Log-density of the Beta distribution.
 """
 function beta_lpdf(x, α, β)
     (x < 0 || x > 1) && return oftype(float(x), -Inf)
-    x_safe = clamp(x, eps(typeof(float(x))), one(x) - eps(typeof(float(x))))
-    α_safe = max(α, eps(typeof(float(α))))
-    β_safe = max(β, eps(typeof(float(β))))
-    return (α_safe - 1)*log(x_safe) + (β_safe - 1)*log(1 - x_safe) - _logbeta(α_safe, β_safe)
+    # These only guard against log(0), see `gamma_lpdf`. Next to 1, floats are eps/2 apart, so 1 - x is either 0 or
+    # at least that. A smaller bound there would give x == 1 a false peak when β < 1.
+    x_safe = max(x, floatmin(typeof(float(x))))
+    y_safe = max(1 - x, eps(typeof(float(x))) / 2)
+    α_safe = max(α, _min_shape(typeof(float(α))))
+    β_safe = max(β, _min_shape(typeof(float(β))))
+    log_norm = _loggamma_shape(α_safe + β_safe) - _loggamma_shape(α_safe) - _loggamma_shape(β_safe)
+    return (α_safe - 1)*log(x_safe) + (β_safe - 1)*log(y_safe) + log_norm
 end
 
 """
@@ -463,19 +489,21 @@ function dirichlet_lpdf(x, α)
     K = length(x)
     length(α) == K || error("dirichlet_lpdf: x and α must have the same length")
     T = promote_type(eltype(x), eltype(α))
-    eps_val = eps(T)
+    tiny = floatmin(T)          # only guards against log(0), see `gamma_lpdf`
     sum_α = zero(T)
     sum_loggamma_α = zero(T)
     kernel = zero(T)
+    smallest = one(T)
     for i in 1:K
-        xi = x[i]; αi = α[i]
-        xi_safe = clamp(xi, eps_val, one(T) - eps_val)
-        αi_safe = max(αi, eps_val)
+        xi = x[i]
+        αi_safe = max(α[i], _min_shape(T))
         sum_α += αi_safe
-        sum_loggamma_α += _loggamma(αi_safe)
-        kernel += (αi_safe - one(T)) * log(xi_safe)
+        sum_loggamma_α += _loggamma_shape(αi_safe)
+        kernel += (αi_safe - one(T)) * log(max(xi, tiny))
+        smallest = min(smallest, xi)
     end
-    return _loggamma(sum_α) - sum_loggamma_α + kernel
+    lp = _loggamma_shape(sum_α) - sum_loggamma_α + kernel
+    return ifelse(smallest < 0, oftype(lp, -Inf), lp)
 end
 
 """
@@ -487,13 +515,16 @@ Equivalent to `dirichlet_lpdf(x, fill(α, length(x)))` but zero-allocation.
 function dirichlet_lpdf(x, α::Real)
     K = length(x)
     T = promote_type(eltype(x), typeof(α))
-    eps_val = eps(T)
-    α_safe = max(α, eps_val)
+    tiny = floatmin(T)          # only guards against log(0), see `gamma_lpdf`
+    α_safe = max(α, _min_shape(T))
     kernel = zero(T)
+    smallest = one(T)
     for i in 1:K
-        kernel += (α_safe - one(T)) * log(clamp(x[i], eps_val, one(T) - eps_val))
+        kernel += (α_safe - one(T)) * log(max(x[i], tiny))
+        smallest = min(smallest, x[i])
     end
-    return _loggamma(K * α_safe) - K * _loggamma(α_safe) + kernel
+    lp = _loggamma_shape(K * α_safe) - K * _loggamma_shape(α_safe) + kernel
+    return ifelse(smallest < 0, oftype(lp, -Inf), lp)
 end
 
 """
