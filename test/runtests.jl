@@ -177,6 +177,23 @@ end
         end
     end
 
+    @testset "gamma_lpdf far from 1" begin
+        for x in (1e-300, 1e-100, 1e-20, 1e-10, 0.5, 40.0), α in (1e-20, 0.1667, 1.0, 3.0, 50.0), β in (1e-5, 1.0, 5.0)
+            @test gamma_lpdf(x, α, β) ≈ logpdf(Gamma(α, 1 / β), x) rtol=1e-10 atol=1e-14
+        end
+        @test gamma_lpdf(-1.0, 2.0, 1.0) == -Inf
+        @test gamma_lpdf(0.0, 1.0, 2.0) ≈ log(2.0)
+        # On the log scale the left tail has slope α, however far out
+        m = Model((θ, d) -> gamma_lpdf(θ.x, 0.1667, 1.0), (x = Positive(),))
+        for u in (-30.0, -37.0, -100.0, -500.0)
+            g = zeros(1)
+            PhaseSkate.∇logp_reverse!(g, m, [u])
+            @test g[1] ≈ 0.1667 rtol=1e-8
+            PhaseSkate.∇logp_forward!(g, m, [u], ([1.0],))
+            @test g[1] ≈ 0.1667 rtol=1e-8
+        end
+    end
+
     @testset "student_t_lpdf" begin
         for (x, ν, μ, σ) in [(0.0, 3.0, 0.0, 1.0), (1.5, 5.0, 1.0, 2.0), (-2.0, 1.0, 0.0, 0.5)]
             @test student_t_lpdf(x, ν, μ, σ) ≈ logpdf(LocationScale(μ, σ, TDist(ν)), x)

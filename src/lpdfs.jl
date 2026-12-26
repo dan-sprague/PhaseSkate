@@ -195,10 +195,14 @@ end
 Log-density of the Gamma(α, β) distribution (shape-rate).
 """
 function gamma_lpdf(x, α, β)
-    x_safe = max(x, eps(typeof(float(x))))
-    α_safe = max(α, eps(typeof(float(α))))
-    β_safe = max(β, eps(typeof(float(β))))
-    return α_safe * log(β_safe) - _loggamma(α_safe) + (α_safe - 1) * log(x_safe) - β_safe * x_safe
+    # Only guards against log(0). A larger bound such as `eps` would change the density: with a small
+    # shape, x has real mass far below 1e-16.
+    x_safe = max(x, floatmin(typeof(float(x))))
+    α_safe = max(α, floatmin(typeof(float(α))))
+    β_safe = max(β, floatmin(typeof(float(β))))
+    # log Γ(α) = log Γ(α + 1) - log(α), which stays accurate as α goes to 0
+    lp = α_safe * log(β_safe) - _loggamma(α_safe + 1) + log(α_safe) + (α_safe - 1) * log(x_safe) - β_safe * x_safe
+    return ifelse(x < 0, oftype(lp, -Inf), lp)      # not a branch: that made gradients slower
 end
 
 """
