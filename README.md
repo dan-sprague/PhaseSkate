@@ -1,13 +1,14 @@
 # PhaseSkate
 
-PhaseSkate is an experiment. You write a log posterior as a plain Julia function,
-[Enzyme](https://github.com/EnzymeAD/Enzyme.jl) differentiates it, and a NUTS sampler uses the gradient.
-That's all there is to it: no modelling language, no macros.
+PhaseSkate is an experimental Bayesian inference package written in Julia. Models are plain Julia functions, differentiated with [Enzyme.jl](https://github.com/EnzymeAD/Enzyme.jl) and sampled using NUTS.
 
-If you need something dependable, use [Stan](https://mc-stan.org) or [Turing.jl](https://turinglang.org).
-They do much more and are far better tested.
+The goal is to explore how far native Julia and compiler-based automatic differentiation can take Bayesian inference, without introducing a separate modeling language or relying on macros.
+
+PhaseSkate is early in development. For established, general-purpose Bayesian inference, I recommend [Stan](https://mc-stan.org) or [Turing.jl](https://turinglang.org).
 
 ## Example
+
+The eight schools model, using a non-centered parameterization:
 
 ```julia
 using PhaseSkate
@@ -26,55 +27,68 @@ data = (y     = [28.0, 8.0, -3.0, 7.0, -1.0, 1.0, 18.0, 12.0],
 
 model = Model(schools, (mu = Reals(), tau = Positive(), z = Reals(8)), data)
 
-ch = sample(model, 2000; warmup = 1000, chains = 4)   # start Julia with -t5 for parallel chains
+ch = sample(model, 2000; warmup = 1000, chains = 4)
+
 mean(ch, :mu)
 ci(ch, :tau)
 min_ess(ch)
 ```
 
-## Types
+Start Julia with `-t5` to run chains in parallel.
 
-You say where each parameter lives (`Reals`, `Positive`, `Simplex` and so on), and Julia's type system keeps
-track of it. If a standard deviation could be negative, you find out before sampling:
+## Parameter domains
+
+PhaseSkate uses Julia's type system to track parameter domains (`Reals`, `Positive`, `Simplex`, etc.) and validate arguments to probability densities before sampling.
+
+For example, passing an unconstrained real as a standard deviation produces an error during model construction:
 
 ```julia
-Model((θ, d) -> normal_lpdf(0.0, θ.mu, θ.log_sigma), (mu = Reals(), log_sigma = Reals()))
-# DomainTypeError: `normal_lpdf` needs `σ` in Positive, but it is only known to be in Reals.
+Model(
+    (θ, d) -> normal_lpdf(0.0, θ.mu, θ.log_sigma),
+    (mu = Reals(), log_sigma = Reals())
+)
+# DomainTypeError: `normal_lpdf` needs `σ` in Positive,
+# but it is only known to be in Reals.
 ```
 
-Use `exp(θ.log_sigma)` and it works. Transforms and Jacobians are handled for you. The types can't tell you
-whether it's the right model.
+Replacing `θ.log_sigma` with `exp(θ.log_sigma)` resolves the error. Parameter transformations and their Jacobian adjustments are handled automatically.
 
-[Writing models](docs/src/models.md) has the details, including how to keep gradients from allocating.
-The gradients of all the examples and posteriordb models here don't allocate.
+See [Writing models](docs/src/models.md) for supported domains, model construction, and writing allocation-free log densities.
 
-## Does it work?
+## Performance and validation
 
-- **COVID-19 model** ([Flaxman et al., 2020](https://doi.org/10.1038/s41586-020-2405-7), 51 parameters):
-  the gradients match the original Stan program, and so do the posteriors, with one stray mean in one of four runs.
-  Each run had a few divergences (11 to 44 in 8,000 draws). Stan had none, and I don't know why yet.
-  [Full comparison](docs/src/covid19.md).
-- **41 models from [posteriordb](https://github.com/stan-dev/posteriordb)**: posterior means are within
-  0.06 standard deviations of the reference values.
+Gradient evaluations are allocation-free for all included examples and posteriordb models.
 
-Most of these models are small, so they don't say much about big or strange ones.
+PhaseSkate has been tested against:
 
-## Limitations
+- **41 models from [posteriordb](https://github.com/stan-dev/posteriordb):** posterior means are within 0.06 posterior standard deviations of the reference values.
+- **COVID-19 model ([Flaxman et al., 2020](https://doi.org/10.1038/s41586-020-2405-7), 51 parameters):** gradients agree with the original Stan implementation, and posterior estimates agree closely across four runs, with one outlying posterior mean. PhaseSkate produced 11–44 divergences per 8,000 draws, compared with none in Stan. This discrepancy remains unresolved. See the [full comparison](docs/src/covid19.md).
 
-- NUTS only, and continuous parameters only.
-- There's a fixed set of densities. You can write your own in Julia, but Enzyme may not handle everything.
-- Each new model takes a few seconds or more to compile.
-- `exponential_lpdf` takes the mean, not the rate as in Stan.
-- Tested on Julia 1.12 and 1.13, on one machine.
+These results are encouraging, but validation on larger and more challenging models is still needed.
 
-## Install
+## Current limitations
+
+- NUTS and continuous parameter spaces only.
+- A limited set of built-in probability densities. Custom densities can be written in Julia, subject to Enzyme compatibility.
+- Several seconds or more of compilation per new model.
+- `exponential_lpdf` is parameterized by its mean rather than its rate, unlike Stan.
+- Testing has been limited to Julia 1.12 and 1.13 on a single machine.
+
+## Installation
 
 ```julia
 using Pkg
 Pkg.add(url = "https://github.com/dan-sprague/PhaseSkate")
 ```
 
-There are more models in [`examples`](examples).
+Additional models are available in the [examples](examples/) directory.
+
+## AI Usage Statement
+
+This package was implemented by Claude under my direction. My interest was in answering the question posed at the beginning of this README and exploring a different approach to Bayesian programming in Julia, while juggling everything else in my life.
+
+Hopefully others find it useful. If not, I'll keep working on it anyway!
+
 
 ## License
 
