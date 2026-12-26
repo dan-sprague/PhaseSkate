@@ -517,6 +517,31 @@ end
         @test beta_lpdf(1.1, 2.0, 2.0) == -Inf
     end
 
+    @testset "Simplex transforms with one part close to 1" begin
+        for y in ([30.0, 0.3, -0.2], [45.0, -3.0, 2.0], [-40.0, 60.0, 38.0], [100.0, 100.0, 100.0])
+            x, lj = simplex_transform(y)
+            exact, exact_lj = simplex_transform(big.(y))
+            @test x ≈ exact rtol=1e-12
+            @test all(isapprox.(x, exact; rtol=1e-12))        # each part, however small
+            @test lj ≈ exact_lj rtol=1e-12
+            @test sum(x) ≈ 1.0
+        end
+        q = [38.0, 1.0, 50.0, -2.0]
+        mat, exact = zeros(2, 3), zeros(BigFloat, 2, 3)
+        @test ordered_simplex_matrix!(mat, q, 2, 3) ≈ ordered_simplex_matrix!(exact, big.(q), 2, 3) rtol=1e-12
+        @test all(isapprox.(mat, exact; rtol=1e-12))
+        # Slopes: the first part going to 1 shrinks the other three, the last stick going to 1 shrinks only the last part
+        α = [0.1, 0.2, 0.3, 0.4]
+        m = Model((θ, d) -> dirichlet_lpdf(θ.w, d.α), (w = Simplex(4),), (; α))
+        for u in (30.0, 40.0, 100.0, 300.0)
+            g = zeros(3)
+            PhaseSkate.∇logp_reverse!(g, m, [u, 0.0, 0.0])
+            @test g[1] ≈ -0.9 rtol=1e-8
+            PhaseSkate.∇logp_reverse!(g, m, [0.0, 0.0, u])
+            @test g[3] ≈ -0.4 rtol=1e-8
+        end
+    end
+
     @testset "simplex_transform extreme inputs" begin
         x, _ = simplex_transform([100.0, -100.0])
         @test sum(x) ≈ 1.0 atol=1e-10

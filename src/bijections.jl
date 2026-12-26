@@ -47,6 +47,15 @@ end
 @noinline _transform_size_error(got::Int, want::Int) =
     throw(DimensionMismatch("transform: got length $got, expected $want"))
 
+"""
+Break `logistic(t)` off a stick of length `remaining`. Returns the piece, what is left, and the log Jacobian.
+What is left is computed directly: `1 - logistic(t)` loses its digits as t grows and is 0 from about 37.
+"""
+@inline function _break_stick(t, remaining)
+    z, rest = _logistic(t), _logistic(-t)
+    return z * remaining, rest * remaining, log(z) + log(rest) + log(remaining)
+end
+
 """Stick-breaking transform mapping K-1 reals to a K-simplex."""
 struct SimplexConstraint <: Constraint end
 
@@ -77,10 +86,8 @@ function simplex_transform!(x::AbstractVector{<:Real}, y::AbstractVector{<:Real}
     remaining = one(T)
 
     @inbounds for k in 1:Km1
-        z = _logistic(y[k] - log(T(K - k)))
-        x[k] = z * remaining
-        log_jac += log(z) + log(one(T) - z) + log(remaining)
-        remaining -= x[k]
+        x[k], remaining, lj = _break_stick(y[k] - log(T(K - k)), remaining)
+        log_jac += lj
     end
     x[K] = remaining
     return log_jac
@@ -172,19 +179,15 @@ function ordered_simplex_matrix!(mat::AbstractMatrix{<:Real},
         remaining = one(T)
 
         # first simplex element (uses ordered y1)
-        z = _logistic(y1 - log(T(Vm1)))
-        mat[k, 1] = z * remaining
-        log_jac += log(z) + log(one(T) - z) + log(remaining)
-        remaining -= mat[k, 1]
+        mat[k, 1], remaining, lj = _break_stick(y1 - log(T(Vm1)), remaining)
+        log_jac += lj
 
         # remaining V-2 simplex elements
         rest_base = K + (k - 1) * Vm2
         for j in 1:Vm2
             yj = q[rest_base + j]
-            z = _logistic(yj - log(T(Vm1 - j)))
-            mat[k, j + 1] = z * remaining
-            log_jac += log(z) + log(one(T) - z) + log(remaining)
-            remaining -= mat[k, j + 1]
+            mat[k, j + 1], remaining, lj = _break_stick(yj - log(T(Vm1 - j)), remaining)
+            log_jac += lj
         end
 
         # last simplex element
