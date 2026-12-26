@@ -114,8 +114,16 @@ noted. Effective sample sizes here are the lower of bulk and tail.
 | Lowest effective sample size | 850 | 51 | 447 |
 | Gradient evaluations | 5.1 million | 4.6 million | 8.5 million |
 
-The posterior means of both runs at 0.95 are within 0.04 posterior standard deviations of those at 0.99. Changing the sampler from
-AdvancedHMC to DynamicHMC, or the metric from dense to diagonal, made little difference to the number of divergences.
+The posterior means of both runs at 0.95 are within 0.04 posterior standard deviations of those at 0.99.
+
+Neither the sampler nor the metric explains the divergences. At a target of 0.95 they appeared in all six runs we compared:
+
+| | Dense metric | Diagonal metric |
+|---|---|---|
+| AdvancedHMC | 23 | 26, 25 |
+| DynamicHMC | 19, 21 | 46 |
+
+They come in clumps, often around 20 in one chain, so these counts are too noisy to rank the settings.
 
 The chains still move between the two regions rarely, even with the smaller step size, so the tail of `alpha_hier[5]` is
 estimated poorly. We don't know how often the Stan run visited the second region, or why it had no divergences.
