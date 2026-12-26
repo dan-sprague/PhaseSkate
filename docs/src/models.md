@@ -45,6 +45,14 @@ Some helpers:
 `Model` also requires that data have concrete types, that every call in `f` can be resolved from types, and that
 `f` returns `Float64`. The check reads the compiled code, so it covers branches and loops that do not run.
 
+Some reasonable code is rejected because the types can't prove it's safe:
+
+- `1 - p` isn't known to be a probability. Write `compl(p)`.
+- `x^2` and `abs(x)` could be zero, so they can't be a scale. Write `pos(x^2)`.
+- `max(v...)` depends on the length of `v`. Write `maximum(v)`.
+
+The check doesn't look inside Julia's own libraries, beyond rejecting arrays with abstract element types passed to them.
+
 It can't check the statistics. A missing prior or a wrong likelihood will pass.
 
 ## Mixtures
@@ -122,4 +130,5 @@ output.
 | `lkj_corr_cholesky_lpdf(L, η)` | LKJ |
 
 Names and argument order follow Stan, except where noted. The domain checks apply to arguments that come from
-parameters or are mixed with them. A call in which every argument is plain data is not checked.
+parameters or are mixed with them. If every argument is a plain number, only impossible values, such as a negative scale,
+are errors.

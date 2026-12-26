@@ -94,10 +94,17 @@ end
 Base.showerror(io::IO, e::DomainTypeError) = print(io, "DomainTypeError: ", e.msg)
 
 # `Model` looks for calls to this function in typed code, so it must not inline.
-@noinline _domain_error(::Val{F}, ::Val{A}, ::Type{Want}, ::Type{Got}) where {F,A,Want,Got} =
+# The write keeps the compiler from deleting the call when a `try` block would swallow the error.
+const _DOMAIN_ERRORS = Ref(0)
+@noinline function _domain_error(::Val{F}, ::Val{A}, ::Type{Want}, ::Type{Got}) where {F,A,Want,Got}
+    _DOMAIN_ERRORS[] += 1
     throw(DomainTypeError(_domain_msg(F, A, Want, Got)))
+end
 _domain_msg(F, A, Want, Got) =
-    "`$F` needs `$A` in $(nameof(Want)), but it is only known to be in $(nameof(Got))."
+    "`$F` needs `$A` in $(nameof(Want)), but it is only known to be in $(nameof(Got))." * _hint(Want)
+_hint(::Type) = ""
+_hint(::Type{Positive}) = " If it is always positive, write `pos(...)`."
+_hint(::Type{UnitInterval}) = " For `1 - p` write `compl(p)`; if it is always in [0, 1], write `unit(...)`."
 @noinline _value_error(f::Symbol, a::Symbol, D) =
     throw(DomainError(a, "`$f` needs `$a` in $(nameof(D))"))
 

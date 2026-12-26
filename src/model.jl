@@ -296,6 +296,10 @@ end
 _unwrap_type(T) = T isa Core.Const ? typeof(T.val) : T
 _trusted(m::Module) = Base.moduleroot(m) in (Base, Core, parentmodule(dot))
 
+# Builtins that call another function. If one is left after optimization, that call was not resolved.
+const _DISPATCHING_BUILTINS = (:_apply_iterate, :invokelatest, :_call_latest, :invoke_in_world, :_call_in_world, :_call_in_world_total)
+_holds_abstract(@nospecialize(T)) = T isa DataType && T <: AbstractArray && !isconcretetype(eltype(T))
+
 function _audit_code!(issues, seen, sig)
     sig in seen && return
     push!(seen, sig)
@@ -320,13 +324,17 @@ function _audit_code!(issues, seen, sig)
                                   "Wrap a parameter-derived term in `value(...)` to add it deliberately.")
                 elseif !_trusted(meth.module)
                     _audit_code!(issues, seen, mi.specTypes)
+                elseif any(_holds_abstract, Base.unwrap_unionall(mi.specTypes).parameters)
+                    push!(issues, "dynamic dispatch in the model: `$(meth.name)` is called on an array with abstract element type")
                 end
             elseif ex.head === :call
                 fn = ex.args[1]
                 fn isa GlobalRef && (fn = getglobal(fn.mod, fn.name))
                 fn isa QuoteNode && (fn = fn.value)
-                fn isa Union{Core.Builtin, Core.IntrinsicFunction} && continue
-                push!(issues, "dynamic dispatch in the model: call to `$fn` could not be resolved from types")
+                fn isa Union{Core.Builtin, Core.IntrinsicFunction} && !(nameof(fn) in _DISPATCHING_BUILTINS) && continue
+                name = nameof(fn isa Function ? fn : identity) === :_apply_iterate ? "a function with splatted arguments (`f(xs...)`)" :
+                       fn isa Function || fn isa Type ? "`$fn`" : "a function that is not known by type (a recursive closure?)"
+                push!(issues, "dynamic dispatch in the model: call to $name could not be resolved from types")
             end
         end
     end

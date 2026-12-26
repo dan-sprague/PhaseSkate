@@ -242,6 +242,38 @@ msg(f) = try f(); "no error" catch e; sprint(showerror, e) end
         @test mean(ch, :b) ≈ (D.X'D.X + mean(ch, :t)^2 * I) \ (D.X'D.y) atol=0.02
     end
 
+    @testset "Attempts to get past the checks" begin
+        N(x, m, s) = normal_lpdf(x, m, s)
+        ok(θ) = N(θ.a, 0.0, 1.0)
+        declared = (a = Reals(), t = Positive(), p = UnitInterval(), z = Reals(3))
+        build(f, d=(;)) = Model(f, declared, d)
+        flip!(r) = (r[] = -r[]; r[])
+        # domains
+        for f in ((θ, d) -> N(0.0, 0.0, θ.t - θ.t), (θ, d) -> N(0.0, 0.0, -θ.t), (θ, d) -> N(0.0, 0.0, log(θ.t)),
+                  (θ, d) -> N(0.0, 0.0, min(θ.t, θ.a)), (θ, d) -> N(0.0, 0.0, θ.a^2), (θ, d) -> N(0.0, 0.0, abs(θ.a)),
+                  (θ, d) -> N(0.0, 0.0, sum(θ.z)), (θ, d) -> N(0.0, 0.0, flip!(Ref(θ.a))),
+                  (θ, d) -> (g = () -> θ.a; N(0.0, 0.0, g())), (θ, d) -> ok(θ) + beta_lpdf(1 - θ.p, 2.0, 2.0),
+                  (θ, d) -> try N(0.0, 0.0, θ.a) catch; 0.0 end)
+            @test_throws DomainTypeError build(f)
+        end
+        @test_throws DomainTypeError build((θ, d) -> N(0.0, 0.0, d.f ? θ.t : θ.a), (; f = true))
+        @test_throws DomainTypeError build((θ, d) -> N(0.0, 0.0, θ.t * d.c), (; c = 2.0))
+        @test build((θ, d) -> ok(θ) + beta_lpdf(compl(θ.p), 2.0, 2.0)) isa ModelLogDensity
+        @test build((θ, d) -> N(0.0, 0.0, pos(θ.a^2))) isa ModelLogDensity
+        # plain numbers that can never be right
+        @test_throws DomainError normal_lpdf(1.0, 0.0, -1.0)
+        @test_throws DomainError binomial_lpdf(3, 5, 1.5)
+        @test_throws DomainError multi_normal_diag_lpdf([1.0, 2.0], [0.0, 0.0], [1.0, -1.0])
+        @test_throws DomainError build((θ, d) -> ok(θ) + multi_normal_diag_lpdf(θ.z, d.m, d.s), (; m = zeros(3), s = [1.0, -1.0, 1.0]))
+        @test_throws DomainError log_prob(build((θ, d) -> N(0.0, 0.0, 1.0 + value(θ.a))), fill(-3.0, 6))
+        # unresolved dispatch
+        for f in ((θ, d) -> ok(θ) + max(d.v...), (θ, d) -> Base.invokelatest(N, θ.a, 0.0, 1.0)::Float64,
+                  (θ, d) -> ok(θ) + sum(Any[1.0, 2])::Float64, (θ, d) -> N(θ.a, Base.inferencebarrier(0.0), 1.0),
+                  (θ, d) -> (s = 0.0; foreach(x -> (s += N(x, 0.0, 1.0)), θ.z); s))
+            @test_throws DomainTypeError build(f, (; v = [1.0, 2.0]))
+        end
+    end
+
     @testset "Chains recover from bad random starts" begin
         # For |θ| > 1 the residuals grow exponentially, and a chain that starts there never gets out.
         function arma(p, d)

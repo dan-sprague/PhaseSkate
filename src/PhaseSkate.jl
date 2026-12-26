@@ -11,9 +11,9 @@ a NUTS sampler as directly as possible.
 module PhaseSkate
 
 using Enzyme
-using Random: randn, randn!, Xoshiro
+using Random: randn, Xoshiro
 import LinearAlgebra: mul!
-using LinearAlgebra: dot, cholesky, Symmetric, I, LowerTriangular, BLAS, diagm
+using LinearAlgebra: dot, cholesky
 using Statistics
 using Printf: @sprintf
 using SpecialFunctions: gamma_inc, loggamma, logbeta, erfinv
