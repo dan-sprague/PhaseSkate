@@ -80,7 +80,8 @@ epidemic_params(d) = (
 ## Compared with Stan
 
 One Stan run against four PhaseSkate runs with different seeds. Each used 4 chains, 2,000 warmup iterations, 2,000 draws
-and a target acceptance rate of 0.95. PhaseSkate used its default dense metric, Stan its default diagonal one.
+and a target acceptance rate of 0.95. PhaseSkate used its default dense metric, Stan its default diagonal one. These
+PhaseSkate runs used an earlier version, which sampled with AdvancedHMC.
 
 | | PhaseSkate | Stan |
 |---|---|---|
@@ -93,7 +94,31 @@ and a target acceptance rate of 0.95. PhaseSkate used its default dense metric, 
 - **Posterior means** agree within Monte Carlo error in three of the four runs. In the other, one mean of 51 was
   3.8 standard errors off. It didn't happen again with the other seeds.
 - **The slow parameters** are two of the intervention effects, which mix worse than in Stan.
-- **The divergences** are unexplained.
+
+## Why it diverges
+
+The posterior has a small second region, with 1% to 4% of the draws depending on the run, where the effect of lockdown
+(`alpha_hier[5]`) is close to zero and other interventions explain the fall in transmission. It is much narrower than the main region, so a
+step size that suits the main region is too long there. In a test that started 300 trajectories in each region with the
+same step size, 5 diverged from the second region and none from the main one. The gradients are right at the points
+where they diverged: at three of them, checked against finite differences, the largest
+relative error was 2e-9.
+
+A smaller step size removes the divergences. These runs use the current version, with the settings above except where
+noted. Effective sample sizes here are the lower of bulk and tail.
+
+| | Target 0.95, seed 1 | Target 0.95, seed 2 | Target 0.99, seed 1 |
+|---|---|---|---|
+| Divergences, of 8,000 draws | 19 | 21 | 0 |
+| Median effective sample size | 5,423 | 4,590 | 5,571 |
+| Lowest effective sample size | 850 | 51 | 447 |
+| Gradient evaluations | 5.1 million | 4.6 million | 8.5 million |
+
+The posterior means of both runs at 0.95 are within 0.04 posterior standard deviations of those at 0.99. Changing the sampler from
+AdvancedHMC to DynamicHMC, or the metric from dense to diagonal, made little difference to the number of divergences.
+
+The chains still move between the two regions rarely, even with the smaller step size, so the tail of `alpha_hier[5]` is
+estimated poorly. We don't know how often the Stan run visited the second region, or why it had no divergences.
 
 This is one model on one machine, not a benchmark, so there are no timings.
 

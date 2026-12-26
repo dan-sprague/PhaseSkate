@@ -61,8 +61,8 @@ Gradient evaluations are allocation-free for all included examples and posterior
 
 PhaseSkate has been tested against:
 
-- **41 models from [posteriordb](https://github.com/stan-dev/posteriordb):** posterior means are within 0.06 posterior standard deviations of the reference values.
-- **COVID-19 model ([Flaxman et al., 2020](https://doi.org/10.1038/s41586-020-2405-7), 51 parameters):** gradients agree with the original Stan implementation, and posterior estimates agree closely across four runs, with one outlying posterior mean. PhaseSkate produced 11–44 divergences per 8,000 draws, compared with none in Stan. This discrepancy remains unresolved. See the [full comparison](docs/src/covid19.md).
+- **41 models from [posteriordb](https://github.com/stan-dev/posteriordb):** posterior means are within 0.05 posterior standard deviations of the reference values, in one run per model.
+- **COVID-19 model ([Flaxman et al., 2020](https://doi.org/10.1038/s41586-020-2405-7), 51 parameters):** gradients agree with the original Stan implementation, and posterior estimates agree closely across four runs of an earlier version, with one outlying posterior mean. With a target acceptance rate of 0.95, PhaseSkate has around 20 divergences per 8,000 draws, compared with none in Stan. They appear to come from a small, narrow second region of the posterior, and there were none in one run at 0.99. See the [full comparison](docs/src/covid19.md).
 
 These results are encouraging, but validation on larger and more challenging models is still needed.
 
