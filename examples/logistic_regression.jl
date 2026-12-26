@@ -9,31 +9,16 @@ using Random
 
 # ── Model ────────────────────────────────────────────────────────────────────
 
-@skate LogisticRegression begin
-    @constants begin
-        N::Int
-        P::Int
-        X::Matrix{Float64}
-        y::Vector{Int}
-    end
-
-    @params begin
-        alpha::Float64
-        beta = param(Vector{Float64}, P)
-    end
-
-    @logjoint begin
-        target += normal_lpdf(alpha, 0.0, 5.0)
-        target += multi_normal_diag_lpdf(beta, 0.0, 2.5)
-
-        for i in 1:N
-            eta = alpha
-            for j in 1:P
-                eta += X[i, j] * beta[j]
-            end
-            target += bernoulli_logit_lpdf(y[i], eta)
+function logistic_regression((; alpha, beta), (; X, y))
+    lp = normal_lpdf(alpha, 0.0, 5.0) + multi_normal_diag_lpdf(beta, 0.0, 2.5)
+    for i in eachindex(y)
+        eta = alpha
+        for j in eachindex(beta)
+            eta += X[i, j] * beta[j]
         end
+        lp += bernoulli_logit_lpdf(y[i], eta)
     end
+    return lp
 end
 
 # ── Generate data ────────────────────────────────────────────────────────────
@@ -53,8 +38,7 @@ println("Generated data: $(sum(y)) positives out of $N observations")
 
 # ── Fit ──────────────────────────────────────────────────────────────────────
 
-d = LogisticRegressionData(N=N, P=P, X=X, y=y)
-m = make(d)
+m = Model(logistic_regression, (alpha = Reals(), beta = Reals(P)), (; X, y))
 println("Logistic Regression — dim=$(m.dim)")
 
 @time ch = sample(m, 1000; warmup=500, chains=4, seed=42)

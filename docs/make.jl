@@ -14,8 +14,10 @@ makedocs(
     pages = [
         "Home" => "index.md",
         "Getting Started" => "getting_started.md",
-        "Model DSL" => "dsl.md",
-        "Samplers" => "samplers.md",
+        "Writing Models" => "models.md",
+        "Sampler" => "samplers.md",
+        "COVID-19 Example" => "covid19.md",
+        "posteriordb Comparison" => "posteriordb.md",
         "API Reference" => "api.md",
     ],
 )
@@ -27,6 +29,16 @@ let build_assets = joinpath(@__DIR__, "build", "1", "assets")
             src = joinpath(@__DIR__, "src", "assets", f)
             dst = joinpath(build_assets, f)
             isfile(src) && !isfile(dst) && cp(src, dst)
+        end
+    end
+end
+
+# Copy public/ files (JS data files) into the final build output
+let src_public = joinpath(@__DIR__, "src", "public")
+    build_root = joinpath(@__DIR__, "build", "1")
+    if isdir(src_public) && isdir(build_root)
+        for f in readdir(src_public)
+            cp(joinpath(src_public, f), joinpath(build_root, f); force=true)
         end
     end
 end

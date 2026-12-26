@@ -31,46 +31,30 @@ function simulate_lda(; K=4, V=100, M=10, N_per_doc=500, beta_val=0.15, Σ=nothi
     return (; phi, theta, counts, Σ)
 end
 
-@skate CTM begin
-    @constants begin
-        K::Int                    # num topics
-        V::Int                    # num words
-        M::Int                    # num docs
-        x::Matrix{Float64}       # M × V count matrix
-        log_phi0::Matrix{Float64} # V × K  log of prior mean for word dists
-        tau::Float64              # precision of normal prior on log_phi (higher = tighter)
-        L::Matrix{Float64}       # K × K  Cholesky factor of Σ (lower triangular)
+# x: M × V counts; log_phi0: V × K prior mean; tau: prior precision; L: K × K Cholesky factor
+function ctm((; eta, log_phi), (; x, log_phi0, tau, L), (; lse_phi, work))
+    V, K = size(log_phi)
+    lp = 0.0
+    for k in 1:K, v in 1:V
+        lp += normal_lpdf(log_phi[v, k], log_phi0[v, k], 1.0 / sqrt(tau))
     end
-
-    @params begin
-        eta = param(Matrix{Float64}, M, K)       # unconstrained topic log-ratios
-        log_phi = param(Matrix{Float64}, V, K)   # unconstrained log word weights (column = topic)
+    for k in 1:K                      # normalizers, computed once per evaluation
+        lse_phi[k] = log_sum_exp(log_phi[:, k])
     end
-
-    @logjoint begin
-        # prior on log_phi: Normal(log_phi0, 1/sqrt(tau)) per element
-        for k in 1:K
-            for v in 1:V
-                target += normal_lpdf(log_phi[v, k], log_phi0[v, k], 1.0 / sqrt(tau))
-            end
-        end
-        # precompute phi normalizers once
-        @let lse_phi[k in 1:K] = log_sum_exp(log_phi[:, k])
-        for m in 1:M
-            target += multi_normal_cholesky_lpdf(eta[m, :], 0.0, L)
-            target += correlated_topic_lpdf(x[m, :], eta[m, :], log_phi, lse_phi)
-        end
+    for m in axes(x, 1)
+        lp += multi_normal_cholesky_lpdf(eta[m, :], 0.0, L, work)
+        lp += correlated_topic_lpdf(view(x, m, :), eta[m, :], log_phi, lse_phi)
     end
+    return lp
 end
 
 sim = simulate_lda(K=4, V=100, M=10)
 log_phi0 = log.(sim.phi)  # sim.phi is V×K, log directly
 L = Matrix(cholesky(sim.Σ).L)
-data = CTMData(
-    K=4, M=size(sim.counts, 1), V=size(sim.counts, 2),
-    x=Float64.(sim.counts), log_phi0=log_phi0, tau=5.0, L=L
-);
-model = make(data)
+M, V = size(sim.counts)
+model = Model(ctm, (eta = Reals(M, 4), log_phi = Reals(V, 4)),
+              (x = Float64.(sim.counts), log_phi0 = log_phi0, tau = 5.0, L = L);
+              scratch = (lse_phi = Reals(4), work = Reals(4)))
 chain = PhaseSkate.sample(model, 2000; warmup=1000, max_depth=8)
 
 function theta_ci(chain; ci=0.95)

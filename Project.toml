@@ -3,7 +3,7 @@ uuid = "d9f16b3c-1d8e-11eb-0a9c-5b1e7cfae1b2"
 license = "MIT"
 version = "0.1.0"
 authors = ["Daniel A. Sprague"]
-description = "Scalable, High Performance Bayesian Inference in Native Julia"
+description = "An experiment in connecting log posteriors to Enzyme and NUTS in plain Julia"
 
 [deps]
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"

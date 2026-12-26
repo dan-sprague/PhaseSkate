@@ -98,33 +98,23 @@ mutable struct IDEModel <: Tachikoma.Model
     live_raw::Vector{Vector{Vector{Float64}}}  # live_raw[chain][sample_idx] = q vector
     live_constrain::Union{Nothing, Function}    # model.constrain for building live Chains
     live_update_counter::Int                    # samples received since last live Chains rebuild
-
-    # Data-awareness
-    defined_constants::Set{String}
 end
 
 ## ── Constructors ─────────────────────────────────────────────────────────────
 
-const _DEFAULT_MODEL_SOURCE = """@skate Schools begin
-    @constants begin
-        J::Int
-        y::Vector{Float64}
-        sigma::Vector{Float64}
+const _DEFAULT_MODEL_SOURCE = """# Needs `data` in the REPL, e.g.
+# data = (; y = [28.0, 8.0, -3.0], sigma = [15.0, 10.0, 16.0])
+function schools((; mu, tau, theta_raw), (; y, sigma))
+    lp = normal_lpdf(mu, 0.0, 5.0) + cauchy_lpdf(tau, 0.0, 5.0)
+    for j in eachindex(y)
+        lp += normal_lpdf(theta_raw[j], 0.0, 1.0)
+        lp += normal_lpdf(y[j], mu + tau * theta_raw[j], sigma[j])
     end
-    @params begin
-        mu::Float64
-        tau = param(Float64; lower=0.0)
-        theta_raw = param(Vector{Float64}, J)
-    end
-    @logjoint begin
-        target += normal_lpdf(mu, 0.0, 5.0)
-        target += cauchy_lpdf(tau, 0.0, 5.0)
-        for j in 1:J
-            target += normal_lpdf(theta_raw[j], 0.0, 1.0)
-            target += normal_lpdf(y[j], mu + tau * theta_raw[j], sigma[j])
-        end
-    end
+    return lp
 end
+
+build(data) = Model(schools,
+    (mu = Reals(), tau = Positive(), theta_raw = Reals(length(data.y))), data)
 """
 
 function IDEModel(;
@@ -203,7 +193,6 @@ function IDEModel(;
         Vector{Vector{Float64}}[], # live_raw
         nothing,            # live_constrain
         0,                  # live_update_counter
-        Set{String}(),      # defined_constants
     )
 end
 

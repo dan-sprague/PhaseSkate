@@ -1,20 +1,19 @@
 """
     PhaseSkate
 
-Scalable, high-performance Bayesian inference in native Julia.
-Built for Enzyme LLVM autodifferentiation.
+An experiment in connecting a log posterior, written as a plain Julia function, to Enzyme and
+a NUTS sampler as directly as possible.
 
-# Core workflow
-1. Define a model with `@skate`
-2. Build with `make(data)` → `ModelLogDensity`
-3. Sample with `sample()`, `sample_mclmc()`, or `sample_adjusted_mclmc()`
-4. Inspect results via `Chains`: `mean()`, `ci()`, `min_ess()`
+1. Write `f(params, data)::Float64`, the log joint density.
+2. `Model(f, (mu = Reals(), sigma = Positive()), data)` declares parameters and checks `f`.
+3. `sample(model, n)` returns [`Chains`](@ref); see `mean`, `ci`, `min_ess`, `diagnostics`.
 """
 module PhaseSkate
 
 using Enzyme
 using Random: randn, randn!, Xoshiro
-using LinearAlgebra: dot, mul!, cholesky, Symmetric, I, LowerTriangular, BLAS, diagm
+import LinearAlgebra: mul!
+using LinearAlgebra: dot, cholesky, Symmetric, I, LowerTriangular, BLAS, diagm
 using Statistics
 using Printf: @sprintf
 using SpecialFunctions: gamma_inc, loggamma, logbeta, erfinv
@@ -29,8 +28,9 @@ include("welford.jl")
 include("safe_grads.jl")
 include("hmc.jl")
 include("chains.jl")
-include("lang.jl")
-include("adjoints.jl")
+include("domains.jl")
+include("typed_lpdfs.jl")
+include("model.jl")
 include("sbc.jl")
 include("compile.jl")
 
@@ -52,7 +52,11 @@ Requires Tachikoma.jl to be loaded (`using Tachikoma`).
 function dashboard end
 
 export app, dashboard, compile,
-       @skate, make, sample, log_prob, ModelLogDensity,
+       Model, ParamSpec, Reals, Positive, UnitInterval, Above, Below, Between,
+       Simplex, Ordered, CorrCholesky, CovCholesky, DomainTypeError,
+       mul!, buffer, nfree, read_param,
+       value, pos, unit, logistic, logit, compl,
+       sample, log_prob, ModelLogDensity,
        sbc, SBCResult, calibrated,
        Chains, samples, mean, ci, thin, min_ess, diagnostics,
        cholesky,
@@ -75,6 +79,7 @@ export app, dashboard, compile,
        weibull_lpdf,
        neg_binomial_2_lpdf,
        bernoulli_logit_lpdf,
+       binomial_logit_lpdf,
        weibull_logsigma_lpdf,
        weibull_logsigma_lpdf_sum,
        categorical_logit_lpdf,
@@ -90,6 +95,6 @@ export app, dashboard, compile,
        beta_lpdf,
        lkj_corr_cholesky_lpdf,
        correlated_topic_lpdf,
-       diag_pre_multiply
+       diag_pre_multiply, diag_pre_multiply!
 
 end # module PhaseSkate

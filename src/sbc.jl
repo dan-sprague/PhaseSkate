@@ -48,17 +48,17 @@ function _flatten_theta(theta::NamedTuple, layout)
 end
 
 """
-    _sbc_sample(model, M, num_samples, warmup, chains, L, ϵ, ad) → Chains
+    _sbc_sample(model, M, num_samples, warmup, chains, ϵ, ad) → Chains
 
 Sample and thin to M roughly independent draws. Doubles num_samples until
 min ESS ≥ M across all parameters, then thins to M draws.
 """
-function _sbc_sample(model, M, num_samples, warmup, chains, L, ϵ, ad)
+function _sbc_sample(model, M, num_samples, warmup, chains, ϵ, ad)
     ns = num_samples
     max_doublings = 4
     for attempt in 0:max_doublings
         ch = redirect_stdout(devnull) do
-            sample(model, ns; ϵ=ϵ, L=L, warmup=warmup, ad=ad, chains=chains)
+            sample(model, ns; ϵ=ϵ, warmup=warmup, ad=ad, chains=chains)
         end
         ess = min_ess(ch)
         if ess ≥ M || attempt == max_doublings
@@ -131,7 +131,6 @@ function sbc(simulate::Function;
              num_samples::Int = 1000,
              warmup::Int = 500,
              chains::Int = 1,
-             L::Int = 10,
              ϵ::Float64 = 0.1,
              ad::Symbol = :auto,
              bins::Int = 20)
@@ -150,7 +149,7 @@ function sbc(simulate::Function;
     # run first simulation
     M_actual = M
     try
-        ch = _sbc_sample(model, M, num_samples, warmup, chains, L, ϵ, ad)
+        ch = _sbc_sample(model, M, num_samples, warmup, chains, ϵ, ad)
         theta_flat = _flatten_theta(theta_true, layout)
         M_actual = _compute_ranks!(ranks, 1, ch, theta_flat, layout)
     catch e
@@ -163,7 +162,7 @@ function sbc(simulate::Function;
     for i in 2:N
         try
             theta_true_i, model_i = simulate()
-            ch = _sbc_sample(model_i, M, num_samples, warmup, chains, L, ϵ, ad)
+            ch = _sbc_sample(model_i, M, num_samples, warmup, chains, ϵ, ad)
             theta_flat = _flatten_theta(theta_true_i, layout)
             _compute_ranks!(ranks, i, ch, theta_flat, layout)
         catch e

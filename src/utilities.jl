@@ -2,11 +2,14 @@
 """
     log_sum_exp(x)
 
-The 'Bare Metal' stability trick for Logit/Softmax math.
+`log(sum(exp, x))`, shifted by the maximum of `x` so that it does not overflow.
 """
-function log_sum_exp(x)
+@inline function log_sum_exp(x)
     isempty(x) && throw(ArgumentError("log_sum_exp: input must be non-empty"))
-    max_x = maximum(x)
+    max_x = first(x)          # a loop, not `maximum`: Enzyme allocates for calls left un-inlined
+    for xi in x
+        max_x = max(max_x, xi)
+    end
     s = zero(eltype(x))
     for xi in x
         s += exp(xi - max_x)

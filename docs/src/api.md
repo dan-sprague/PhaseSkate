@@ -3,7 +3,16 @@
 ## Model Definition
 
 ```@docs
-PhaseSkate.@skate
+Model
+ParamSpec
+DomainTypeError
+value
+pos
+logistic
+logit
+compl
+mul!(::PhaseSkate.ParamArray{PhaseSkate.Unstructured,Reals,1}, ::AbstractMatrix{Float64}, ::PhaseSkate.ParamArray{<:PhaseSkate.Structure,<:Reals,1})
+diag_pre_multiply!
 ```
 
 ## Core Types
@@ -13,12 +22,10 @@ ModelLogDensity
 log_prob
 ```
 
-## Samplers
+## Sampler
 
 ```@docs
 sample
-sample_mclmc
-sample_adjusted_mclmc
 ```
 
 ## Chains & Diagnostics

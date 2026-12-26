@@ -330,3 +330,208 @@
 .ide-demo-card .ap-wrapper {
   width: 100% !important;
 }
+
+/* ── PosteriorDB validation page ─────────────────────────── */
+.pdb-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 2rem 24px 4rem;
+}
+.pdb-title {
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--vp-c-text-1);
+  margin: 0 0 0.4rem;
+}
+.pdb-subtitle {
+  font-size: 1rem;
+  color: var(--vp-c-text-2);
+  line-height: 1.6;
+  margin: 0 0 2rem;
+}
+.pdb-subtitle a {
+  color: var(--vp-c-brand);
+  text-decoration: underline;
+}
+
+/* ── Stats bar ──────────────────────────────────────────── */
+.pdb-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+.pdb-stat {
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  padding: 1rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.pdb-stat-value {
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--vp-c-brand);
+}
+.pdb-stat-label {
+  font-size: 0.8rem;
+  color: var(--vp-c-text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* ── Scatter card ────────────────────────────────────────── */
+.pdb-scatter-card {
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 2rem;
+}
+
+/* ── Results table ───────────────────────────────────────── */
+.pdb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  margin-bottom: 2rem;
+}
+.pdb-table th {
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vp-c-text-2);
+  border-bottom: 2px solid var(--vp-c-divider);
+}
+.pdb-table td {
+  padding: 0.5rem 0.8rem;
+  border-bottom: 1px solid var(--vp-c-divider);
+  color: var(--vp-c-text-1);
+}
+.pdb-table tbody tr:hover {
+  background: var(--vp-c-bg-soft);
+}
+.pdb-name {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.82rem;
+}
+
+/* ── Category badges ─────────────────────────────────────── */
+.pdb-cat {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.pdb-cat-regression { background: rgba(123, 74, 142, 0.15); color: var(--vp-c-brand); }
+.pdb-cat-hierarchical { background: rgba(63, 185, 80, 0.15); color: #3fb950; }
+.pdb-cat-mixture { background: rgba(210, 153, 34, 0.15); color: #d29922; }
+.pdb-cat-time\ series,
+.pdb-cat-time { background: rgba(88, 166, 255, 0.15); color: #58a6ff; }
+.pdb-cat-hmm { background: rgba(240, 136, 62, 0.15); color: #f0883e; }
+.pdb-cat-other { background: var(--vp-c-bg-mute); color: var(--vp-c-text-2); }
+.dark .pdb-cat-regression { background: rgba(236, 160, 136, 0.15); }
+
+/* ── Status badges ───────────────────────────────────────── */
+.pdb-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-family: var(--vp-font-family-mono);
+}
+.pdb-badge-pass { background: rgba(63, 185, 80, 0.15); color: #3fb950; }
+.pdb-badge-warn { background: rgba(210, 153, 34, 0.15); color: #d29922; }
+
+/* ── Inspect button ──────────────────────────────────────── */
+.pdb-inspect-btn {
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.pdb-inspect-btn:hover {
+  background: var(--vp-c-brand);
+  color: #fff;
+  border-color: var(--vp-c-brand);
+}
+
+/* ── Detail row (expanded) ───────────────────────────────── */
+.pdb-detail-row td {
+  padding: 0 !important;
+  border-bottom: 2px solid var(--vp-c-brand);
+}
+.pdb-detail {
+  padding: 1.5rem;
+  background: var(--vp-c-bg-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.pdb-detail-section h4 {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--vp-c-text-1);
+  margin: 0 0 0.75rem;
+}
+
+/* ── Parameter comparison table ──────────────────────────── */
+.pdb-param-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  font-family: var(--vp-font-family-mono);
+}
+.pdb-param-table th {
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--vp-c-text-2);
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.pdb-param-table td {
+  padding: 0.3rem 0.6rem;
+  border-bottom: 1px solid var(--vp-c-divider);
+  color: var(--vp-c-text-1);
+}
+
+/* ── Model code block ────────────────────────────────────── */
+.pdb-code {
+  background: var(--vp-c-bg-mute);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  padding: 1rem;
+  overflow-x: auto;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--vp-c-text-1);
+}
+
+/* ── Detail scatter ──────────────────────────────────────── */
+.pdb-detail-scatter {
+  background: var(--vp-c-bg-mute);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+}
+
+/* ── Responsive ──────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .pdb-stats { grid-template-columns: repeat(2, 1fr); }
+  .pdb-table { font-size: 0.8rem; }
+  .pdb-table th, .pdb-table td { padding: 0.4rem 0.5rem; }
+}

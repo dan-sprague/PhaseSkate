@@ -3,7 +3,7 @@
 
 using Test
 using PhaseSkate
-using PosteriorDB
+using PosteriorDB: database, posterior, dataset, reference_posterior, load
 using Statistics
 
 include("comparison.jl")

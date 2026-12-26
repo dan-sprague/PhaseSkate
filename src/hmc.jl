@@ -245,6 +245,8 @@ struct NUTSScratch
     ρ_new::Vector{Float64}
     p_new_beg::Vector{Float64}
     p_new_end::Vector{Float64}
+    p_inner::Vector{Float64}        # old boundary momentum next to the new subtree
+    ρ_check::Vector{Float64}        # scratch for augmented U-turn checks
     log_sum_weight::Ref{Float64}
     log_sum_weight_new::Ref{Float64}
     sum_metro_prob::Ref{Float64}
@@ -267,6 +269,7 @@ function NUTSScratch(dim::Int, max_depth::Int)
         PhaseSpacePoint(zeros(dim), zeros(dim), zeros(dim), 0.0),
         PhaseSpacePoint(zeros(dim), zeros(dim), zeros(dim), 0.0),
         PhaseSpacePoint(zeros(dim), zeros(dim), zeros(dim), 0.0),
+        zeros(dim), zeros(dim),
         zeros(dim), zeros(dim),
         zeros(dim), zeros(dim),
         Ref(0.0), Ref(-Inf), Ref(0.0), Ref(0), Ref(false),
@@ -396,6 +399,7 @@ function _nuts_transition!(rng, z, ns::NUTSScratch, model, ϵ, max_depth, inv_me
 
     for depth in 0:max_depth-1
         direction = rand(rng, (-1, 1))
+        ns.p_inner .= direction == 1 ? ns.z_fwd.p : ns.z_bwd.p
 
         # Reset new subtree buffers
         fill!(ns.ρ_new, 0.0)
@@ -418,20 +422,29 @@ function _nuts_transition!(rng, z, ns::NUTSScratch, model, ϵ, max_depth, inv_me
             break
         end
 
-        # Multinomial coin flip: replace proposal with new subtree's?
+        # Biased progressive sampling, as in Stan: move to the new subtree with probability
+        # min(1, w_new / w_old). This favours points far from the start of the trajectory.
         log_sum_weight_total = logsumexp(ns.log_sum_weight[], ns.log_sum_weight_new[])
-        if rand(rng) < exp(ns.log_sum_weight_new[] - log_sum_weight_total)
+        if rand(rng) < exp(ns.log_sum_weight_new[] - ns.log_sum_weight[])
             ns.z_propose.q .= ns.z_propose_new.q
             ns.z_propose.g .= ns.z_propose_new.g
             ns.z_propose.V = ns.z_propose_new.V
         end
         ns.log_sum_weight[] = log_sum_weight_total
 
+        # Stan's two extra checks, across the join between the old trajectory and the new subtree
+        p_outer = direction == 1 ? ns.z_bwd.p : ns.z_fwd.p
+        ns.ρ_check .= ns.ρ .+ ns.p_new_beg
+        persist = check_uturn(ns.ρ_check, p_outer, ns.p_new_beg, inv_metric)
+        ns.ρ_check .= ns.ρ_new .+ ns.p_inner
+        persist &= check_uturn(ns.ρ_check, ns.p_inner, ns.p_new_end, inv_metric)
+
         # Accumulate momentum
         ns.ρ .+= ns.ρ_new
 
         # U-turn check — walker PSPs track boundary momenta directly
-        if !check_uturn(ns.ρ, ns.z_bwd.p, ns.z_fwd.p, inv_metric)
+        persist &= check_uturn(ns.ρ, ns.z_bwd.p, ns.z_fwd.p, inv_metric)
+        if !persist
             break
         end
     end
@@ -706,7 +719,7 @@ end
 Run NUTS (No-U-Turn Sampler) on a compiled model. Returns a `Chains` object.
 
 # Arguments
-- `model`: A `ModelLogDensity` from `make(data)`.
+- `model`: A `ModelLogDensity`, usually from [`Model`](@ref).
 - `num_samples`: Number of post-warmup draws per chain.
 - `warmup`: Number of warmup/adaptation steps per chain.
 - `chains`: Number of parallel chains.
@@ -745,9 +758,10 @@ function sample(model, num_samples; ϵ = 0.1, max_depth = 10, warmup = 1000, ad 
     printstyled("  max_depth=$max_depth  metric=$metric_label\n"; color=:cyan)
 
     print_lock = ReentrantLock()
+    chain_models = [_fork(model) for _ in 1:chains]   # each chain needs its own buffers
 
     tasks = [Threads.@spawn _run_chain(Xoshiro(chain_seeds[c]),
-                                        model, num_samples, ϵ, max_depth, warmup, ∇!;
+                                        chain_models[c], num_samples, ϵ, max_depth, warmup, ∇!;
                                         chain_id=c, quiet=(callback !== nothing), δ, print_lock, callback, metric=resolved_metric)
              for c in 1:chains]
 

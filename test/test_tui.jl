@@ -175,6 +175,14 @@ end
         @test m.binary_path === nothing
     end
 
+    @testset "Model source" begin
+        Core.eval(Main, :(data = nothing))
+        @test_throws ErrorException TUI._compile_model(TUI._DEFAULT_MODEL_SOURCE)
+        Core.eval(Main, :(data = (; y = [28.0, 8.0, -3.0], sigma = [15.0, 10.0, 16.0])))
+        @test TUI._compile_model(TUI._DEFAULT_MODEL_SOURCE).dim == 5
+        @test_throws ErrorException TUI._compile_model("f(x) = x")
+    end
+
     @testset "Compile binary script generation" begin
         # _do_compile_binary will fail since juliac isn't available,
         # but we can test _compile_binary! sets state correctly

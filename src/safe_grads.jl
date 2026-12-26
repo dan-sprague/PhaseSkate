@@ -2,7 +2,7 @@
     ModelLogDensity
 
 Compiled model holding the log-density function, parameter dimension,
-and a constraining function. Created by `make(data)`.
+and a constraining function. Created by [`Model`](@ref).
 
 Fields:
 - `dim::Int` — Number of unconstrained parameters.

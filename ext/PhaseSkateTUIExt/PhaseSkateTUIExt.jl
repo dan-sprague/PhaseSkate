@@ -36,7 +36,7 @@ Opens with a model editor, live sampling dashboard, diagnostics, trace plots,
 density histograms, SBC visualization, and an embedded Julia REPL.
 
 # Keyword arguments
-- `model_source::String`: Initial `@skate` model code to load in the editor.
+- `model_source::String`: Initial code for the editor. It must define `build(data)`.
 - `model::ModelLogDensity`: Pre-compiled model to start sampling immediately.
 - `chains::Chains`: Pre-existing chains to inspect.
 - `sbc::SBCResult`: SBC result to visualize.

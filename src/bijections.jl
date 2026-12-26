@@ -4,12 +4,10 @@ abstract type Constraint end
 struct IdentityConstraint <: Constraint end
 transform(::IdentityConstraint, x) = x
 log_abs_det_jacobian(::IdentityConstraint, x) = zero(typeof(x))
-grad_correction(::IdentityConstraint, x) = one(typeof(x))
 
-# ── ExpBijection family: shared Jacobian and grad_correction ──────────────────
+# ── ExpBijection family: shared Jacobian ──────────────────────────────────────
 abstract type ExpBijection <: Constraint end
 log_abs_det_jacobian(::ExpBijection, x) = x
-grad_correction(::ExpBijection, x) = exp(x)
 
 """Exp transform enforcing `x > lb`."""
 struct LowerBounded{T} <: ExpBijection lb::T end
@@ -46,10 +44,8 @@ function log_abs_det_jacobian(c::Bounded, x)
     log(c.ub - c.lb) + log(s) + log(one(s) - s)
 end
 
-function grad_correction(c::Bounded, x)
-    s = _logistic(x)
-    (c.ub - c.lb) * s * (one(s) - s)
-end
+@noinline _transform_size_error(got::Int, want::Int) =
+    throw(DimensionMismatch("transform: got length $got, expected $want"))
 
 """Stick-breaking transform mapping K-1 reals to a K-simplex."""
 struct SimplexConstraint <: Constraint end
@@ -75,11 +71,12 @@ In-place stick-breaking simplex transform. Returns log Jacobian determinant.
 function simplex_transform!(x::AbstractVector{<:Real}, y::AbstractVector{<:Real})
     Km1 = length(y)
     K = Km1 + 1
+    length(x) == K || _transform_size_error(length(x), K)
     T = eltype(y)
     log_jac = zero(T)
     remaining = one(T)
 
-    for k in 1:Km1
+    @inbounds for k in 1:Km1
         z = _logistic(y[k] - log(T(K - k)))
         x[k] = z * remaining
         log_jac += log(z) + log(one(T) - z) + log(remaining)
@@ -123,9 +120,10 @@ end
 In-place ordered transform. Returns log Jacobian determinant.
 """
 function ordered_transform!(y::AbstractVector{<:Real}, x::AbstractVector{<:Real})
-    y[1] = x[1]
+    length(y) == length(x) >= 1 || _transform_size_error(length(y), length(x))
+    @inbounds y[1] = x[1]
     log_jac = zero(eltype(x))
-    for i in 2:length(x)
+    @inbounds for i in 2:length(x)
         y[i] = y[i-1] + exp(x[i])
         log_jac += x[i]
     end
@@ -214,11 +212,13 @@ end
 In-place CPC transform to correlation Cholesky factor. Returns log Jacobian determinant.
 """
 function corr_cholesky_transform!(L::AbstractMatrix{<:Real}, z::AbstractVector{<:Real}, D::Int)
+    (size(L, 1) == D == size(L, 2)) || _transform_size_error(length(L), D * D)
+    length(z) == D * (D - 1) ÷ 2 || _transform_size_error(length(z), D * (D - 1) ÷ 2)
     T = promote_type(eltype(L), eltype(z))
     log_jac = zero(T)
     L[1, 1] = one(T)
     pos = 1
-    for i in 2:D
+    @inbounds for i in 2:D
         acc = one(T)
         for j in 1:(i-1)
             w = tanh(z[pos])

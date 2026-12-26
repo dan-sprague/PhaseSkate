@@ -26,12 +26,13 @@ Log of the beta function via Lanczos log-gamma.
 _logbeta(a, b) = _loggamma(a) + _loggamma(b) - _loggamma(a + b)
 
 """
-    multi_normal_cholesky_lpdf(x, μ, L)
+    multi_normal_cholesky_lpdf(x, μ, L[, workspace])
 
 Stan-style log-density for MVN.
 L is the Lower-Triangular Cholesky factor of the covariance matrix.
+Optional `workspace` vector avoids heap allocation (Enzyme-safe hot path).
 """
-function multi_normal_cholesky_lpdf(x, μ, L)
+function multi_normal_cholesky_lpdf(x, μ, L, workspace::AbstractVector)
     k = length(x)
     T = eltype(x)
 
@@ -42,14 +43,13 @@ function multi_normal_cholesky_lpdf(x, μ, L)
 
     log_det = zero(T)
     quad = zero(T)
-    z = similar(x, k)
     @inbounds for i in 1:k
         s = x[i] - μ[i]
         for j in 1:i-1
-            s -= L[i, j] * z[j]
+            s -= L[i, j] * workspace[j]
         end
         zi = s / L[i, i]
-        z[i] = zi
+        workspace[i] = zi
         quad += zi * zi
         log_det += log(L[i, i])
     end
@@ -57,8 +57,12 @@ function multi_normal_cholesky_lpdf(x, μ, L)
     return -T(0.5) * quad - log_det - T(0.5) * k * log(T(2π))
 end
 
+function multi_normal_cholesky_lpdf(x, μ, L)
+    multi_normal_cholesky_lpdf(x, μ, L, similar(x, length(x)))
+end
+
 # Scalar μ — broadcasts to all dimensions.
-function multi_normal_cholesky_lpdf(x, μ::Real, L)
+function multi_normal_cholesky_lpdf(x, μ::Real, L, workspace::AbstractVector)
     k = length(x)
     T = eltype(x)
 
@@ -69,19 +73,22 @@ function multi_normal_cholesky_lpdf(x, μ::Real, L)
 
     log_det = zero(T)
     quad = zero(T)
-    z = similar(x, k)
     @inbounds for i in 1:k
         s = x[i] - T(μ)
         for j in 1:i-1
-            s -= L[i, j] * z[j]
+            s -= L[i, j] * workspace[j]
         end
         zi = s / L[i, i]
-        z[i] = zi
+        workspace[i] = zi
         quad += zi * zi
         log_det += log(L[i, i])
     end
 
     return -T(0.5) * quad - log_det - T(0.5) * k * log(T(2π))
+end
+
+function multi_normal_cholesky_lpdf(x, μ::Real, L)
+    multi_normal_cholesky_lpdf(x, μ, L, similar(x, length(x)))
 end
 
 """
@@ -132,25 +139,28 @@ Fused MVN Cholesky log-density with log-scale parameterization.
 Equivalent to `multi_normal_cholesky_lpdf(x, μ, diag_pre_multiply(exp.(log_sigma), L_corr))`
 but computes `exp()` per-element inline — no broadcast allocation, no `diag_pre_multiply` temp.
 """
-function multi_normal_cholesky_scaled_lpdf(x, μ, log_sigma_row, L_corr)
+function multi_normal_cholesky_scaled_lpdf(x, μ, log_sigma_row, L_corr, workspace::AbstractVector)
     k = length(x)
     T = eltype(x)
     log_det = zero(T)
     quad = zero(T)
-    z = similar(x, k)
     @inbounds for i in 1:k
         σi = exp(log_sigma_row[i])
         Lii = σi * L_corr[i, i]
         s = x[i] - μ[i]
         for j in 1:i-1
-            s -= σi * L_corr[i, j] * z[j]
+            s -= σi * L_corr[i, j] * workspace[j]
         end
         zi = s / Lii
-        z[i] = zi
+        workspace[i] = zi
         quad += zi * zi
         log_det += log(Lii)
     end
     return -T(0.5) * quad - log_det - T(0.5) * k * log(T(2π))
+end
+
+function multi_normal_cholesky_scaled_lpdf(x, μ, log_sigma_row, L_corr)
+    multi_normal_cholesky_scaled_lpdf(x, μ, log_sigma_row, L_corr, similar(x, length(x)))
 end
 
 """Log-density of Normal(μ, σ) evaluated at x. Pure arithmetic — Enzyme-safe."""
@@ -241,7 +251,7 @@ end
 Log complementary CDF of the Weibull distribution.
 """
 function weibull_lccdf(x, α, σ)
-    x_safe = max(x, zero(x))
+    x_safe = max(x, eps(typeof(float(x))))
     σ_safe = max(σ, eps(typeof(float(σ))))
     α_safe = max(α, eps(typeof(float(α))))
     return -(x_safe / σ_safe)^α_safe
@@ -265,6 +275,9 @@ function neg_binomial_2_lpdf(y, μ, ϕ)
     return term1 + term2 + term3
 end
 
+# log(1 + exp(x)). Each branch is smooth at 0, unlike the abs/max form.
+_log1pexp(x) = x > 0 ? x + log1p(exp(-x)) : log1p(exp(x))
+
 """
     bernoulli_logit_lpdf(y, α)
 
@@ -272,7 +285,7 @@ Stan-style Bernoulli log-density using the logit-link linear predictor α.
 α is typically (intercept + X * beta).
 """
 function bernoulli_logit_lpdf(y, α)
-    return y * α - (log1p(exp(-abs(α))) + max(zero(α), α))
+    return y * α - _log1pexp(α)
 end
 
 """
@@ -280,7 +293,7 @@ end
 """
 function binomial_logit_lpdf(y, n, α)
     log_n_choose_y = -log(n + 1) - _logbeta(n - y + 1, y + 1)
-    return log_n_choose_y + y * α - n * (log1p(exp(-abs(α))) + max(zero(α), α))
+    return log_n_choose_y + y * α - n * _log1pexp(α)
 end
 
 """
@@ -308,7 +321,7 @@ end
 """
 function weibull_logsigma_lccdf(x, α, log_σ)
     α_safe = max(α, eps(typeof(float(α))))
-    x_safe = max(x, zero(x))
+    x_safe = max(x, eps(typeof(float(x))))
     return -exp(α_safe * (log(x_safe) - log_σ))
 end
 
@@ -342,7 +355,7 @@ function weibull_logsigma_lccdf_sum(times, α, log_scales, indices)
     s = 0.0
     @inbounds @simd for j in eachindex(indices)
         idx = indices[j]
-        x_safe = max(times[idx], 0.0)
+        x_safe = max(times[idx], eps(Float64))
         s += -exp(α_safe * (log(x_safe) - log_scales[idx]))
     end
     return s
@@ -367,6 +380,12 @@ end
 
 """
     lkj_corr_cholesky_lpdf(L, η)
+
+Log-density of the LKJ Cholesky correlation distribution.
+Includes the normalizing constant so that absolute log-density values are correct
+(required for model comparison: WAIC, LOO-CV, Bayes factors).
+
+Reference: Lewandowski, Kurowicka & Joe (2009); Stan Functions Reference §24.2.
 """
 function lkj_corr_cholesky_lpdf(L, η)
     K = size(L, 1)
@@ -376,11 +395,21 @@ function lkj_corr_cholesky_lpdf(L, η)
     @inbounds for i in 1:K
         L[i, i] <= 0 && return T(-Inf)
     end
+    # Kernel: sum of (K - i + 2(η-1)) * log(L[i,i])
     s = zero(T)
-    for i in 1:K
+    @inbounds for i in 1:K
         s += (K - i + 2*(η - 1)) * log(L[i, i])
     end
-    return s
+    # Normalizing constant: log C(η, K)
+    # C(η, K) = ∏_{k=2}^{K} B(η + (K-k)/2, η + (K-k)/2) * 2^{2η + K - k - 1}
+    # ⟹ log C = ∑_{k=2}^{K} [ _logbeta(η + (K-k)/2, η + (K-k)/2) + (2η+K-k-1)*log(2) ]
+    log_c = zero(T)
+    for k in 2:K
+        half_Kmk = T(K - k) / 2
+        a = T(η) + half_Kmk
+        log_c += _logbeta(a, a) + (2*T(η) + T(K - k) - 1) * log(T(2))
+    end
+    return s - log_c
 end
 
 """

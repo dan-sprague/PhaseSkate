@@ -1,6 +1,6 @@
 ## ── Native Binary Compilation Pipeline ──────────────────────────────────────
 #
-# Compiles a @skate model into a standalone native binary via juliac (Julia 1.12+).
+# Compiles a model into a standalone native binary via juliac (Julia 1.12+).
 # The binary accepts a JSON data file and runs the full NUTS sampler.
 #
 # Three fixes are applied automatically:
@@ -9,10 +9,12 @@
 #   3. Base.invokelatest wraps all Enzyme calls
 
 """
-    compile(source::String; output="phaseskate_model", chains=4,
+    compile(source::String, data::NamedTuple; output="phaseskate_model", chains=4,
             num_samples=1000, warmup=1000, max_depth=10, ad=:auto) → String
 
-Compile a `@skate` model definition into a standalone native binary.
+Compile a model into a standalone native binary. `source` is Julia code that defines
+`build(data)`, returning a [`Model`](@ref). `data` is an example data set: its field names
+and types fix what the binary reads, its values are not stored.
 
 The resulting binary accepts a JSON data file and runs the full NUTS sampler:
 
@@ -23,7 +25,7 @@ Returns the path to the compiled binary.
 
 Requires Julia 1.12+ (for juliac) and patched Enzyme at `~/.julia/dev/Enzyme`.
 """
-function compile(source::String;
+function compile(source::String, data::NamedTuple;
                  output::String = "phaseskate_model",
                  chains::Int = 4,
                  num_samples::Int = 1000,
@@ -32,7 +34,7 @@ function compile(source::String;
                  ad::Symbol = :auto)
 
     # Validate
-    model_name = _parse_model_name(source)
+    _gen_load_data(data)      # fail early on unsupported field types
     libs = _find_jll_libs()
     threads = max(chains + 1, Threads.nthreads())
 
@@ -60,7 +62,7 @@ function compile(source::String;
     _write_project(build_dir, libs, enzyme_dev)
     gpu_stubs_path = _write_gpu_stubs(build_dir)
     cc_wrapper = _write_cc_wrapper(build_dir, gpu_stubs_path)
-    _write_entry_point(build_dir, source, model_name,
+    _write_entry_point(build_dir, source, data;
                        chains=chains, num_samples=num_samples,
                        warmup=warmup, max_depth=max_depth, ad=ad)
 
@@ -78,49 +80,26 @@ function compile(source::String;
 end
 
 
-## ── Helper: parse model name ────────────────────────────────────────────────
-
-function _parse_model_name(source::String)
-    m = match(r"@skate\s+(\w+)", source)
-    m === nothing && error("Could not find @skate ModelName in source")
-    return String(m[1])
-end
-
-
-## ── Helper: parse @constants field names and types ──────────────────────────
-
-"""
-    _parse_constants(source) → Vector{Tuple{String,String}}
-
-Extract (name, type_string) pairs from the `@constants` block in a `@skate` source.
-"""
-function _parse_constants(source::String)
-    m = match(r"@constants\s+begin\s*(.*?)\s*end"s, source)
-    m === nothing && error("Could not find @constants block in source")
-    block = m[1]
-    fields = Tuple{String,String}[]
-    for line in split(block, '\n')
-        line = strip(line)
-        isempty(line) && continue
-        fm = match(r"^(\w+)\s*::\s*(.+)$", line)
-        fm === nothing && continue
-        push!(fields, (String(fm[1]), strip(String(fm[2]))))
-    end
-    return fields
-end
-
-
 ## ── Helper: generate statically-typed _load_data function ───────────────────
 
-"""
-    _gen_load_data(source, model_name) → String
+const _FIELD_TYPES = (Int => "Int", Float64 => "Float64", Vector{Float64} => "Vector{Float64}",
+                      Vector{Int} => "Vector{Int}", Matrix{Float64} => "Matrix{Float64}")
+function _field_type(name, v)
+    for (T, s) in _FIELD_TYPES
+        v isa T && return s
+    end
+    error("compile: data field `$name` has unsupported type $(typeof(v)); supported: " *
+          join(last.(_FIELD_TYPES), ", "))
+end
 
-Generate a `_load_data` function body with statically-typed field parsing
-and a direct constructor call (no splatting).
 """
-function _gen_load_data(source::String, model_name::String)
-    data_type = "$(model_name)Data"
-    const_fields = _parse_constants(source)
+    _gen_load_data(data) → String
+
+Generate a `_load_data` function that reads the fields of `data`, with the same types,
+from a JSON file.
+"""
+function _gen_load_data(data::NamedTuple)
+    const_fields = [(string(k), _field_type(k, v)) for (k, v) in pairs(data)]
 
     parse_lines = String[]
     arg_names = String[]
@@ -162,19 +141,17 @@ function _gen_load_data(source::String, model_name::String)
             end
             mat
         end""")
-        else
-            error("Unsupported @constants field type: $ftype for field $fname")
         end
     end
 
-    constructor_args = join(arg_names, ", ")
+    named_fields = join(("$n = $v" for ((n, _), v) in zip(const_fields, arg_names)), ", ")
     parsed = join(parse_lines, "\n")
 
     return """function _load_data(path::String)
         raw = read(path, String)
         fields = _parse_json_fields(raw)
 $parsed
-        return $data_type($constructor_args)
+        return (; $named_fields)
     end"""
 end
 
@@ -317,10 +294,9 @@ end
 
 ## ── Helper: write entry point ───────────────────────────────────────────────
 
-function _write_entry_point(build_dir::String, source::String, model_name::String;
+function _write_entry_point(build_dir::String, source::String, data::NamedTuple;
                             chains::Int, num_samples::Int, warmup::Int,
                             max_depth::Int, ad::Symbol)
-    data_type = "$(model_name)Data"
     entry_path = joinpath(build_dir, "model_main.jl")
 
     write(entry_path, """
@@ -335,7 +311,7 @@ function _write_entry_point(build_dir::String, source::String, model_name::Strin
     $source
 
     # ── Minimal JSON parser ──
-    # Hand-rolled to avoid JSON.jl dependency. Supports the types used by @skate @constants.
+    # Hand-rolled to avoid JSON.jl dependency. Supports the types listed in _FIELD_TYPES.
 
     function _skip_ws(s::String, i::Int)
         while i <= ncodeunits(s) && (s[i] == ' ' || s[i] == '\\t' || s[i] == '\\n' || s[i] == '\\r')
@@ -427,7 +403,7 @@ function _write_entry_point(build_dir::String, source::String, model_name::Strin
         return fields
     end
 
-    $(_gen_load_data(source, model_name))
+    $(_gen_load_data(data))
 
     # ── Argument parsing ──
 
@@ -516,9 +492,9 @@ function _write_entry_point(build_dir::String, source::String, model_name::Strin
         # Load data
         isfile(opts.data_file) || (Core.println("File not found: " * opts.data_file); return Cint(1))
         data = _load_data(opts.data_file)
-        model = make(data)
+        model = build(data)
 
-        Core.println("Model: $model_name  dim=" * string(model.dim))
+        Core.println("Model dim=" * string(model.dim))
         Core.println("Chains: " * string(opts.chains) * "  Samples: " * string(opts.samples) *
                      "  Warmup: " * string(opts.warmup))
 

@@ -118,7 +118,6 @@ function _render_editor_panel(m::IDEModel, area::Rect, buf::Buffer)
     editor_area = Rect(inner.x, inner.y, inner.width, editor_h)
     render(m.editor, editor_area, buf)
     _overlay_selection!(m, editor_area, buf)
-    _overlay_constants!(m, editor_area, buf)
 
     if has_error
         err_y = inner.y + editor_h
@@ -128,50 +127,32 @@ function _render_editor_panel(m::IDEModel, area::Rect, buf::Buffer)
     end
 end
 
-"""Render the data environment table (like RStudio's Environment pane)."""
-function _render_data_environment(m::IDEModel, area::Rect, buf::Buffer)
-    fields = _parse_constants_block(m.editor)
+"""The data set used by F5 and F7: the variable `data` in Main, or `nothing`."""
+function _main_data()
+    _main_has(:data) || return nothing
+    data = _main_get(:data)
+    data isa NamedTuple ? data : nothing
+end
 
-    if isempty(fields)
-        render(Paragraph("No @constants declared";
+function _require_data()
+    data = _main_data()
+    data === nothing && error("Define `data` as a NamedTuple in the REPL first, e.g. data = (; y = [1.0, 2.0])")
+    data
+end
+
+"""Render the fields of `data` (like RStudio's Environment pane)."""
+function _render_data_environment(::IDEModel, area::Rect, buf::Buffer)
+    data = _main_data()
+    if data === nothing || isempty(data)
+        render(Paragraph("Define `data = (; ...)` in the REPL";
                block=Block(; title="Data")), area, buf)
         return
     end
-
-    names_col = String[]
-    status_col = String[]
-    type_col = String[]
-    size_col = String[]
-
-    for (name, type_str) in fields
-        push!(names_col, name)
-        status = _check_constant(name, type_str)
-        sym = Symbol(name)
-        if status == :ok
-            val = _main_get(sym)
-            push!(status_col, "●")
-            push!(type_col, _short_type(val))
-            push!(size_col, _short_size(val))
-        elseif status == :wrong_type
-            val = _main_get(sym)
-            push!(status_col, "✗")
-            push!(type_col, _short_type(val) * " ≠ " * type_str)
-            push!(size_col, _short_size(val))
-        else
-            push!(status_col, "○")
-            push!(type_col, isempty(type_str) ? "?" : _shorten_type_str(type_str))
-            push!(size_col, "—")
-        end
-    end
-
-    n_ok = count(==("●"), status_col)
-    n_total = length(fields)
-    title = n_ok == n_total ? "Data ✓ $n_ok/$n_total" : "Data $n_ok/$n_total"
-
+    vals = collect(Any, values(data))
     dt = DataTable(
-        ["", "Name", "Type", "Value"],
-        Vector{AbstractVector}([status_col, names_col, type_col, size_col]);
-        block=Block(; title=title),
+        ["Name", "Type", "Value"],
+        Vector{AbstractVector}([collect(String.(keys(data))), _short_type.(vals), _short_size.(vals)]);
+        block=Block(; title="Data"),
     )
     render(dt, area, buf)
 end
@@ -210,56 +191,6 @@ function _short_size(val)
     else
         summary(val)
     end
-end
-
-"""Shorten a declared type string like 'Vector{Float64}' → 'Vec{F64}'."""
-function _shorten_type_str(s::AbstractString)
-    s = replace(s, "Vector{Float64}" => "Vec{F64}")
-    s = replace(s, "Vector{Int64}" => "Vec{Int}")
-    s = replace(s, "Vector{Int}" => "Vec{Int}")
-    s = replace(s, "Matrix{Float64}" => "Mat{F64}")
-    s = replace(s, "Float64" => "F64")
-    s
-end
-
-"""Parse @constants block into [(name, type_str), ...] pairs."""
-function _parse_constants_block(ce::CodeEditor)
-    line_count = length(ce.lines)
-    line_count == 0 && return Tuple{String,String}[]
-
-    in_block = false
-    fields = Tuple{String,String}[]
-    for i in 1:line_count
-        stripped = strip(String(ce.lines[i]))
-        if !in_block && occursin(r"@constants\s+begin", stripped)
-            in_block = true
-        elseif in_block && stripped == "end"
-            break
-        elseif in_block
-            cm = match(r"^(\w+)(?:::(.+))?$", stripped)
-            if cm !== nothing
-                name = cm.captures[1]
-                type_str = cm.captures[2] !== nothing ? cm.captures[2] : ""
-                push!(fields, (name, type_str))
-            end
-        end
-    end
-    fields
-end
-
-"""Check a constant: returns :ok, :missing, :wrong_type."""
-function _check_constant(name::AbstractString, type_str::AbstractString)
-    sym = Symbol(name)
-    _main_has(sym) || return :missing
-    isempty(type_str) && return :ok
-    val = _main_get(sym)
-    # Resolve the declared type and check
-    expected = try
-        Core.eval(Main, Meta.parse(type_str))
-    catch
-        return :ok  # can't resolve type, assume ok
-    end
-    val isa expected ? :ok : :wrong_type
 end
 
 function _render_output_panel(m::IDEModel, area::Rect, buf::Buffer)
@@ -545,8 +476,6 @@ function Tachikoma.update!(m::IDEModel, evt::Tachikoma.TaskEvent)
             m.model = evt.value
             m.compile_error = nothing
             m.live_constrain = evt.value.constrain
-            # Mark all @constants as defined (model compiled = data provided)
-            _update_defined_constants!(m)
             # Auto-start sampling
             _start_sampling!(m)
             m.active_tab = SamplingTab
@@ -888,89 +817,6 @@ function _tab_bar_hit(m::IDEModel, evt::MouseEvent)
     return false
 end
 
-function _overlay_constants!(m::IDEModel, inner::Rect, buf::Buffer)
-    ce = m.editor
-    line_count = length(ce.lines)
-    line_count == 0 && return
-
-    # Find @constants block
-    block_start = 0
-    block_end = 0
-    in_block = false
-    for i in 1:line_count
-        stripped = strip(String(ce.lines[i]))
-        if !in_block && occursin(r"@constants\s+begin", stripped)
-            in_block = true
-            block_start = i
-        elseif in_block && stripped == "end"
-            block_end = i
-            break
-        end
-    end
-    (block_start == 0 || block_end == 0) && return
-
-    gw = ce.show_line_numbers ? ndigits(max(line_count, 1)) + 1 : 0
-    code_x = inner.x + gw
-    scroll = ce.scroll_offset
-    h_scroll = ce.h_scroll
-
-    for i in (block_start + 1):(block_end - 1)
-        vi = i - scroll
-        (vi < 1 || vi > inner.height) && continue
-
-        line = ce.lines[i]
-        line_str = String(line)
-        stripped = strip(line_str)
-        isempty(stripped) && continue
-
-        cm = match(r"^(\w+)(?:::(.+))?$", stripped)
-        cm === nothing && continue
-        name = cm.captures[1]
-        type_str = cm.captures[2] !== nothing ? cm.captures[2] : ""
-
-        pos = findfirst(name, line_str)
-        pos === nothing && continue
-        char_start = first(pos)
-
-        status = _check_constant(name, type_str)
-        style = if status == :ok
-            Tachikoma.Style(; fg=Tachikoma.Color256(114), bold=true)   # green
-        elseif status == :wrong_type
-            Tachikoma.Style(; fg=Tachikoma.Color256(203), bold=true)   # red
-        else
-            Tachikoma.Style(; fg=Tachikoma.Color256(245))              # dim
-        end
-
-        buf_y = inner.y + vi - 1
-        for j in 0:(length(name) - 1)
-            char_idx = char_start + j
-            ci = char_idx - h_scroll
-            ci < 1 && continue
-            x = code_x + ci - 1
-            x > inner.x + inner.width - 1 && break
-            ch = char_idx <= length(line) ? line[char_idx] : ' '
-            set_char!(buf, x, buf_y, ch, style)
-        end
-    end
-end
-
-function _update_defined_constants!(m::IDEModel)
-    empty!(m.defined_constants)
-    source = Tachikoma.value(m.editor)
-    in_block = false
-    for line in split(source, '\n')
-        stripped = strip(line)
-        if !in_block && occursin(r"@constants\s+begin", stripped)
-            in_block = true
-        elseif in_block && stripped == "end"
-            break
-        elseif in_block
-            m_match = match(r"^(\w+)", stripped)
-            m_match !== nothing && push!(m.defined_constants, m_match.captures[1])
-        end
-    end
-end
-
 ## ── Compile & Run ────────────────────────────────────────────────────────────
 
 function _compile_and_run!(m::IDEModel)
@@ -990,7 +836,6 @@ function _compile_and_run!(m::IDEModel)
     m.chain_cum_depth = Float64[]
     m.chain_cum_n = Int[]
     m.diagnostics_scroll = 0
-    empty!(m.defined_constants)
 
     # Compile in background
     m.compiling = true
@@ -999,71 +844,19 @@ function _compile_and_run!(m::IDEModel)
     end
 end
 
+"""Evaluate `source`, which must define `build(data)`, and call it with `Main.data`."""
 function _compile_model(source::String)
-    # Parse the source to extract model name and constant field names
-    model_name, const_names = _parse_skate_header(source)
-
-    # Check that all constants are defined in Main with correct types
-    for (name, type_str) in const_names
-        sym = Symbol(name)
-        _main_has(sym) || error("Constant '$name' is not defined. " *
-            "Define it in the REPL first (e.g. $name = ...)")
-        if !isempty(type_str)
-            val = _main_get(sym)
-            expected = try Core.eval(Main, Meta.parse(type_str)) catch; nothing end
-            if expected !== nothing && !(val isa expected)
-                error("Constant '$name' has type $(typeof(val)), expected $type_str")
-            end
-        end
-    end
-
-    # Eval the @skate block in a temporary module
+    data = _require_data()
     mod = Module(:PhaseSkateCompile)
     Core.eval(mod, :(using PhaseSkate))
-    exprs = Meta.parseall(source)
-    Core.eval(mod, exprs)
-
-    # Build the model entirely inside Core.eval so closures live in the
-    # current world age — Enzyme can't differentiate through invokelatest.
-    data_struct_name = Symbol(string(model_name) * "Data")
-    kw_args = [Expr(:kw, Symbol(n), _main_get(Symbol(n))) for (n, _) in const_names]
-    build_expr = Expr(:block,
-        Expr(:(=), :_data, Expr(:call, data_struct_name, kw_args...)),
-        Expr(:call, :make, :_data),
-    )
-    model = Core.eval(mod, build_expr)
-    model::PhaseSkate.ModelLogDensity
-end
-
-"""Parse `@skate ModelName begin` and `@constants begin ... end` from source.
-Returns (model_name, [(name, type_str), ...])."""
-function _parse_skate_header(source::String)
-    # Extract model name
-    m = match(r"@skate\s+(\w+)\s+begin", source)
-    m === nothing && error("Could not find '@skate ModelName begin' in source")
-    model_name = m.captures[1]
-
-    # Extract @constants fields with types
-    const_fields = Tuple{String,String}[]
-    in_block = false
-    for line in split(source, '\n')
-        stripped = strip(line)
-        if !in_block && occursin(r"@constants\s+begin", stripped)
-            in_block = true
-        elseif in_block && stripped == "end"
-            break
-        elseif in_block
-            cm = match(r"^(\w+)(?:::(.+))?$", stripped)
-            if cm !== nothing
-                name = cm.captures[1]
-                type_str = cm.captures[2] !== nothing ? cm.captures[2] : ""
-                push!(const_fields, (name, type_str))
-            end
-        end
-    end
-    isempty(const_fields) && error("No fields found in @constants block")
-
-    (model_name, const_fields)
+    Core.eval(mod, Meta.parseall(source))
+    Core.eval(mod, :(isdefined(@__MODULE__, :build))) ||
+        error("The source must define `build(data)`, returning a `Model`")
+    # Build inside Core.eval so closures live in the current world age:
+    # Enzyme can't differentiate through invokelatest.
+    model = Core.eval(mod, :(build($data)))
+    model isa PhaseSkate.ModelLogDensity || error("`build(data)` must return a `Model`, got $(typeof(model))")
+    model
 end
 
 ## ── Sampling orchestration ───────────────────────────────────────────────────
@@ -1136,7 +929,7 @@ end
 
 function _do_compile_binary(source::String, n_chains::Int, num_samples::Int,
                             warmup::Int, max_depth::Int, ad::Symbol, n_threads::Int)
-    PhaseSkate.compile(source;
+    PhaseSkate.compile(source, _require_data();
         chains=n_chains, num_samples=num_samples,
         warmup=warmup, max_depth=max_depth, ad=ad)
 end

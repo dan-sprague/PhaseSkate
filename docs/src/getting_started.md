@@ -1,93 +1,52 @@
-# Getting Started
+# Getting started
 
-## Installation
-
-```julia
-using Pkg
-Pkg.add(url="https://github.com/YOUR_USERNAME/PhaseSkate.jl")
-```
-
-Or for local development:
+## Install
 
 ```julia
 using Pkg
-Pkg.develop(path="/path/to/PhaseSkate")
+Pkg.add(url = "https://github.com/dan-sprague/PhaseSkate")
 ```
 
-## Workflow
+You need Julia 1.11 or later. It's tested on 1.12 and 1.13.
 
-Every PhaseSkate analysis follows three steps:
+## Define a model
 
-### 1. Define the model
-
-Use the `@skate` macro to define your model in a single block:
+A model is a function that takes the parameters and the data and returns the log density.
 
 ```julia
 using PhaseSkate
 
-@skate MyModel begin
-    @constants begin
-        N::Int
-        y::Vector{Float64}
+function normal_model((; mu, sigma), (; y))
+    lp = normal_lpdf(mu, 0.0, 10.0) + exponential_lpdf(sigma, 1.0)
+    for i in eachindex(y)
+        lp += normal_lpdf(y[i], mu, sigma)
     end
-    @params begin
-        mu::Float64
-        sigma = param(Float64; lower=0.0)
-    end
-    @logjoint begin
-        target += normal_lpdf(mu, 0.0, 10.0)
-        target += exponential_lpdf(sigma, 1.0)
-        for i in 1:N
-            target += normal_lpdf(y[i], mu, sigma)
-        end
-    end
+    return lp
 end
+
+data = (; y = 3.0 .+ 2.0 .* randn(100))
+model = Model(normal_model, (mu = Reals(), sigma = Positive()), data)
 ```
 
-This generates:
-- A data struct `MyModelData` with the fields from `@constants`
-- A `make(data::MyModelData)` function that returns a compiled `ModelLogDensity`
+`Model` checks the function's types right away. [Writing models](models.md) explains how.
 
-!!! note
-    All log-PDF functions are implemented as pure arithmetic (no foreign library calls) to remain fully differentiable by Enzyme.
-
-### 2. Build and sample
+## Sample
 
 ```julia
-d = MyModelData(N=100, y=randn(100))
-m = make(d)
-ch = sample(m, 2000; warmup=1000, chains=4)
+ch = sample(model, 2000; warmup = 1000, chains = 4, seed = 1)
 ```
 
-### 3. Inspect results
+Chains run in parallel if Julia has at least one more thread than there are chains (`julia -t5` for four).
+Otherwise they take turns. The first call is slower because it compiles the gradient.
+
+## Inspect
 
 ```julia
-mean(ch, :mu)          # posterior mean
-ci(ch, :mu)            # 95% credible interval
-ci(ch, :mu; level=0.9) # 90% credible interval
-samples(ch, :mu)       # raw samples (nsamples × nchains)
-min_ess(ch)            # minimum bulk ESS across all parameters
+ch                       # summary table: mean, sd, interval, R-hat, ESS
+mean(ch, :mu)
+ci(ch, :mu; level = 0.9)
+samples(ch, :mu)         # raw draws
+min_ess(ch)
 ```
 
-Printing a `Chains` object displays a summary table with mean, std, credible intervals, R-hat, and ESS for each parameter.
-
-## Choosing a Sampler
-
-PhaseSkate provides three samplers:
-
-| Function | Algorithm | Best for |
-|----------|-----------|----------|
-| `sample()` | NUTS (No-U-Turn) | General purpose, well-understood diagnostics |
-| `sample_mclmc()` | MCLMC | High dimensions, biased but fast |
-| `sample_adjusted_mclmc()` | Adjusted MCLMC (MAMS) | High dimensions, unbiased |
-
-```julia
-# NUTS
-ch = sample(m, 2000; warmup=1000, chains=4)
-
-# MCLMC
-ch = sample_mclmc(m, 2000; warmup=1000, chains=4)
-
-# Adjusted MCLMC
-ch = sample_adjusted_mclmc(m, 2000; warmup=1000, chains=4)
-```
+Before trusting the results, look at R-hat, the effective sample sizes, and the divergence count printed while sampling.

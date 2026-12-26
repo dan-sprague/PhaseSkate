@@ -9,30 +9,16 @@ using Random
 
 # ── Model ────────────────────────────────────────────────────────────────────
 
-@skate MixtureModel begin
-    @constants begin
-        N::Int
-        K::Int
-        x::Vector{Float64}
-    end
-
-    @params begin
-        theta = param(Vector{Float64}, K; simplex = true)
-        mus = param(Vector{Float64}, K; ordered = true)
-        sigma = param(Float64; lower = 0.0)
-    end
-
-    @logjoint begin
-        target += dirichlet_lpdf(theta, 1.0)
-        target += multi_normal_diag_lpdf(mus, 0.0, 10.0)
-        target += normal_lpdf(sigma, 0.0, 5.0)
-
-        for i in 1:N
-            target += log_mix(theta) do j
-                normal_lpdf(x[i], mus[j], sigma)
-            end
+function mixture((; theta, mus, sigma), (; x))
+    lp = dirichlet_lpdf(theta, 1.0)
+    lp += multi_normal_diag_lpdf(mus, 0.0, 10.0)
+    lp += normal_lpdf(sigma, 0.0, 5.0)
+    for i in eachindex(x)
+        lp += log_mix(theta) do j
+            normal_lpdf(x[i], mus[j], sigma)
         end
     end
+    return lp
 end
 
 # ── Generate data ────────────────────────────────────────────────────────────
@@ -49,8 +35,7 @@ x_data = vcat(
 
 # ── Fit ──────────────────────────────────────────────────────────────────────
 
-d = MixtureModelData(N=N, K=K, x=x_data)
-m = make(d)
+m = Model(mixture, (theta = Simplex(K), mus = Ordered(K), sigma = Positive()), (; x = x_data))
 println("Mixture Model — dim=$(m.dim)")
 
 @time ch = sample(m, 1000; warmup=500, chains=4, seed=42)

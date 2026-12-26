@@ -3,6 +3,7 @@ using PhaseSkate
 using LinearAlgebra
 using Statistics
 using Distributions
+using SpecialFunctions: logbeta
 using Enzyme
 using FiniteDifferences
 
@@ -62,7 +63,10 @@ const sample = PhaseSkate.sample
             L_valid = LowerTriangular([1.0 0.0;
                                        ρ   sqrt(1.0 - ρ^2)])
             η = 2.0
-            expected_logpdf = log(0.75)
+            # Kernel: 2*log(L[2,2]) = log(0.75)
+            # Normalizing constant for K=2: logbeta(η,η) + (2η-1)*log(2)
+            log_c = logbeta(η, η) + (2η - 1) * log(2)
+            expected_logpdf = log(0.75) - log_c
             @test lkj_corr_cholesky_lpdf(L_valid, η) ≈ expected_logpdf
         end
 
@@ -136,33 +140,23 @@ using PhaseSkate: WelfordState, welford_update!, welford_variance
 end
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Enzyme Gradient Tests (via @skate model)
+# Enzyme Gradient Tests
 # ═══════════════════════════════════════════════════════════════════════════════
 
 using PhaseSkate: ∇logp_reverse!
 
-@skate SimpleNormal begin
-    @constants begin
-        N::Int
-        y::Vector{Float64}
+function simple_normal((; mu, sigma), (; y))
+    lp = normal_lpdf(mu, 0.0, 10.0) + exponential_lpdf(sigma, 1.0)
+    for i in eachindex(y)
+        lp += normal_lpdf(y[i], mu, sigma)
     end
-    @params begin
-        mu::Float64
-        sigma = param(Float64; lower=0.0)
-    end
-    @logjoint begin
-        target += normal_lpdf(mu, 0.0, 10.0)
-        target += exponential_lpdf(sigma, 1.0)
-        for i in 1:N
-            target += normal_lpdf(y[i], mu, sigma)
-        end
-    end
+    return lp
 end
+simple_normal_model(y) = Model(simple_normal, (mu = Reals(), sigma = Positive()), (; y))
 
-@testset "Enzyme Gradient via @skate Model" begin
+@testset "Enzyme Gradient via Model" begin
     y_data = randn(10)
-    d = SimpleNormalData(N=10, y=y_data)
-    m = make(d)
+    m = simple_normal_model(y_data)
 
     q = zeros(Float64, m.dim)
     g = zeros(Float64, m.dim)
@@ -203,13 +197,12 @@ end
 end
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Integration Test: @skate → make → sample
+# Integration Test: Model → sample
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@testset "Integration: Define → Make → Sample" begin
+@testset "Integration: Define → Sample" begin
     y_data = randn(20)
-    d = SimpleNormalData(N=20, y=y_data)
-    m = make(d)
+    m = simple_normal_model(y_data)
 
     @test m.dim == 2
     @test isfinite(log_prob(m, zeros(m.dim)))
@@ -479,8 +472,7 @@ end
 @testset "Chain Diagnostics Regression" begin
     # Build a minimal Chains object for testing ci and thin
     y_data = randn(20)
-    d = SimpleNormalData(N=20, y=y_data)
-    m = make(d)
+    m = simple_normal_model(y_data)
     ch = sample(m, 200; warmup=100, chains=2, seed=123)
 
     @testset "ci" begin
@@ -521,8 +513,7 @@ using PhaseSkate: WelfordState, welford_update!
 
     @testset "ci level out of range" begin
         y_data = randn(20)
-        d = SimpleNormalData(N=20, y=y_data)
-        m = make(d)
+        m = simple_normal_model(y_data)
         ch = sample(m, 50; warmup=25, chains=1, seed=99)
         @test_throws ArgumentError ci(ch, :mu; level=0.0)
         @test_throws ArgumentError ci(ch, :mu; level=1.0)
@@ -531,8 +522,7 @@ using PhaseSkate: WelfordState, welford_update!
 
     @testset "thin M <= 0" begin
         y_data = randn(20)
-        d = SimpleNormalData(N=20, y=y_data)
-        m = make(d)
+        m = simple_normal_model(y_data)
         ch = sample(m, 50; warmup=25, chains=1, seed=99)
         @test_throws ArgumentError thin(ch, 0)
         @test_throws ArgumentError thin(ch, -1)
@@ -623,8 +613,7 @@ end
 
 @testset "Integration: Dense Metric Sampling" begin
     y_data = randn(20)
-    d = SimpleNormalData(N=20, y=y_data)
-    m = make(d)
+    m = simple_normal_model(y_data)
 
     ch = sample(m, 200; warmup=100, chains=2, seed=42, metric=:dense)
     @test ch isa Chains
@@ -637,7 +626,273 @@ end
     @test ess_val > 0
 end
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# Finite-Difference Jacobian Verification for Constraint Transforms
+# ═══════════════════════════════════════════════════════════════════════════════
+
+using PhaseSkate: simplex_transform!, ordered_transform!, corr_cholesky_transform!,
+                  ordered_simplex_matrix!
+
+@testset "Jacobian Finite-Difference Verification" begin
+    fdm = central_fdm(5, 1)
+
+    @testset "simplex_transform Jacobian (K=$K)" for K in [3, 5, 8]
+        Km1 = K - 1
+        y = randn(Km1)
+
+        # Analytic log|det J|
+        x = zeros(K)
+        analytic_logjac = simplex_transform!(x, y)
+
+        # Numerical Jacobian via finite differences
+        function simplex_map(y_vec)
+            x_out = zeros(eltype(y_vec), K)
+            simplex_transform!(x_out, y_vec)
+            return x_out[1:Km1]  # drop last (dependent) element
+        end
+        J = FiniteDifferences.jacobian(fdm, simplex_map, y)[1]
+        numerical_logjac = logabsdet(J)[1]
+
+        @test analytic_logjac ≈ numerical_logjac rtol=1e-4
+    end
+
+    @testset "ordered_transform Jacobian (K=$K)" for K in [3, 5]
+        x = randn(K)
+
+        y = zeros(K)
+        analytic_logjac = ordered_transform!(y, x)
+
+        function ordered_map(x_vec)
+            y_out = zeros(eltype(x_vec), K)
+            ordered_transform!(y_out, x_vec)
+            return y_out
+        end
+        J = FiniteDifferences.jacobian(fdm, ordered_map, x)[1]
+        numerical_logjac = logabsdet(J)[1]
+
+        @test analytic_logjac ≈ numerical_logjac rtol=1e-4
+    end
+
+    @testset "corr_cholesky_transform Jacobian (D=$D)" for D in [2, 3, 4, 5]
+        n_free = D * (D - 1) ÷ 2
+        z = randn(n_free)
+
+        L = zeros(D, D)
+        analytic_logjac = corr_cholesky_transform!(L, z, D)
+
+        # Map to lower-triangular elements (excluding diagonal, which is determined)
+        function corr_map(z_vec)
+            L_out = zeros(eltype(z_vec), D, D)
+            corr_cholesky_transform!(L_out, z_vec, D)
+            # Extract free elements: lower triangular below diagonal
+            elems = eltype(z_vec)[]
+            for i in 2:D, j in 1:i-1
+                push!(elems, L_out[i, j])
+            end
+            return elems
+        end
+        J = FiniteDifferences.jacobian(fdm, corr_map, z)[1]
+        numerical_logjac = logabsdet(J)[1]
+
+        @test analytic_logjac ≈ numerical_logjac rtol=1e-4
+    end
+
+    @testset "ordered_simplex_matrix Jacobian" begin
+        K, V = 3, 4
+        n_free = K * (V - 1)
+        q = randn(n_free)
+
+        mat = zeros(K, V)
+        analytic_logjac = ordered_simplex_matrix!(mat, q, K, V)
+
+        # Map to non-redundant elements (drop last column of each row)
+        function osm_map(q_vec)
+            m = zeros(eltype(q_vec), K, V)
+            ordered_simplex_matrix!(m, q_vec, K, V)
+            # Each row: first V-1 elements (last is 1 - sum)
+            elems = eltype(q_vec)[]
+            for k in 1:K, v in 1:V-1
+                push!(elems, m[k, v])
+            end
+            return elems
+        end
+        J = FiniteDifferences.jacobian(fdm, osm_map, q)[1]
+        numerical_logjac = logabsdet(J)[1]
+
+        @test analytic_logjac ≈ numerical_logjac rtol=1e-4
+    end
+end
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Gradient Tests for Multivariate Log-Density Functions
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@testset "Multivariate lpdf Gradient Verification" begin
+    fdm = central_fdm(5, 1)
+
+    @testset "multi_normal_cholesky_lpdf gradient" begin
+        k = 3
+        x = randn(k)
+        μ = randn(k)
+        Σ = let A = randn(k, k); A' * A + I end
+        L = Matrix(cholesky(Σ).L)
+
+        fd_grad_x = FiniteDifferences.grad(fdm, x_ -> multi_normal_cholesky_lpdf(x_, μ, L), x)[1]
+        fd_grad_μ = FiniteDifferences.grad(fdm, μ_ -> multi_normal_cholesky_lpdf(x, μ_, L), μ)[1]
+
+        # Check gradient via Enzyme reverse mode
+        g_x = zeros(k)
+        Enzyme.autodiff(Enzyme.Reverse, multi_normal_cholesky_lpdf,
+            Enzyme.Active, Enzyme.Duplicated(copy(x), g_x), Enzyme.Const(μ), Enzyme.Const(L))
+        @test g_x ≈ fd_grad_x rtol=1e-5
+
+        g_μ = zeros(k)
+        Enzyme.autodiff(Enzyme.Reverse, multi_normal_cholesky_lpdf,
+            Enzyme.Active, Enzyme.Const(x), Enzyme.Duplicated(copy(μ), g_μ), Enzyme.Const(L))
+        @test g_μ ≈ fd_grad_μ rtol=1e-5
+    end
+
+    @testset "dirichlet_lpdf gradient (vector α)" begin
+        K = 4
+        α = [2.0, 3.0, 1.5, 0.5]
+        # Valid simplex point
+        raw = rand(K); x = raw / sum(raw)
+
+        fd_grad = FiniteDifferences.grad(fdm, x_ -> dirichlet_lpdf(x_, α), x)[1]
+
+        g = zeros(K)
+        Enzyme.autodiff(Enzyme.Reverse, dirichlet_lpdf,
+            Enzyme.Active, Enzyme.Duplicated(copy(x), g), Enzyme.Const(α))
+        @test g ≈ fd_grad rtol=1e-5
+    end
+
+    @testset "lkj_corr_cholesky_lpdf gradient" begin
+        D = 3
+        # Build a valid correlation Cholesky factor
+        z = randn(D*(D-1)÷2)
+        L, _ = corr_cholesky_transform(z, D)
+        L_mat = Matrix(L)
+        η = 2.5
+
+        # Gradient w.r.t. L elements via finite differences
+        fd_grad_L = FiniteDifferences.grad(fdm, L_ -> lkj_corr_cholesky_lpdf(L_, η), L_mat)[1]
+
+        g_L = zeros(D, D)
+        Enzyme.autodiff(Enzyme.Reverse, lkj_corr_cholesky_lpdf,
+            Enzyme.Active, Enzyme.Duplicated(copy(L_mat), g_L), Enzyme.Const(η))
+        @test g_L ≈ fd_grad_L rtol=1e-5
+    end
+end
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Custom Adjoint Correctness Tests (vs Enzyme generic)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@testset "Custom Adjoint vs Finite Differences" begin
+    fdm = central_fdm(5, 1)
+
+    @testset "normal_lpdf adjoints" begin
+        for (x, μ, σ) in [(0.5, 0.0, 1.0), (-1.0, 2.0, 0.5), (3.0, -1.0, 2.0)]
+            fd = FiniteDifferences.grad(fdm, x_ -> normal_lpdf(x_, μ, σ), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, normal_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(μ), Enzyme.Const(σ))[1][1]
+            @test g ≈ fd rtol=1e-5
+
+            fd_σ = FiniteDifferences.grad(fdm, σ_ -> normal_lpdf(x, μ, σ_), σ)[1]
+            g_σ = Enzyme.autodiff(Enzyme.ReverseWithPrimal, normal_lpdf, Enzyme.Active, Enzyme.Const(x), Enzyme.Const(μ), Enzyme.Active(σ))[1][3]
+            @test g_σ ≈ fd_σ rtol=1e-5
+        end
+    end
+
+    @testset "cauchy_lpdf adjoint" begin
+        for (x, μ, γ) in [(0.0, 0.0, 1.0), (2.0, 1.0, 0.5)]
+            fd = FiniteDifferences.grad(fdm, x_ -> cauchy_lpdf(x_, μ, γ), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, cauchy_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(μ), Enzyme.Const(γ))[1][1]
+            @test g ≈ fd rtol=1e-5
+        end
+    end
+
+    @testset "bernoulli_logit_lpdf adjoint" begin
+        for (y, α) in [(1, 0.0), (0, 2.0), (1, -1.5)]
+            fd = FiniteDifferences.grad(fdm, α_ -> bernoulli_logit_lpdf(y, α_), α)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, bernoulli_logit_lpdf, Enzyme.Active, Enzyme.Const(y), Enzyme.Active(α))[1][2]
+            @test g ≈ fd rtol=1e-5
+        end
+    end
+
+    @testset "weibull_logsigma_lpdf adjoint" begin
+        for (x, α, ls) in [(1.0, 2.0, 0.0), (0.5, 1.5, -0.5)]
+            # Test (Active, Active, Active) pattern — covered by custom rule
+            fd_x = FiniteDifferences.grad(fdm, x_ -> weibull_logsigma_lpdf(x_, α, ls), x)[1]
+            fd_α = FiniteDifferences.grad(fdm, α_ -> weibull_logsigma_lpdf(x, α_, ls), α)[1]
+            fd_ls = FiniteDifferences.grad(fdm, ls_ -> weibull_logsigma_lpdf(x, α, ls_), ls)[1]
+            result = Enzyme.autodiff(Enzyme.ReverseWithPrimal, weibull_logsigma_lpdf, Enzyme.Active,
+                Enzyme.Active(x), Enzyme.Active(α), Enzyme.Active(ls))
+            @test result[1][1] ≈ fd_x rtol=1e-5 atol=1e-8
+            @test result[1][2] ≈ fd_α rtol=1e-5 atol=1e-8
+            @test result[1][3] ≈ fd_ls rtol=1e-5 atol=1e-8
+        end
+    end
+
+    @testset "logistic_lpdf adjoint" begin
+        for (x, μ, s) in [(0.5, 0.0, 1.0), (2.0, 1.0, 0.5)]
+            fd = FiniteDifferences.grad(fdm, x_ -> logistic_lpdf(x_, μ, s), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, logistic_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(μ), Enzyme.Const(s))[1][1]
+            @test g ≈ fd rtol=1e-5 atol=1e-8
+        end
+    end
+
+    @testset "gamma_lpdf adjoint" begin
+        for (x, α, β) in [(1.0, 2.0, 3.0), (0.5, 1.0, 1.0)]
+            fd = FiniteDifferences.grad(fdm, x_ -> gamma_lpdf(x_, α, β), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, gamma_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(α), Enzyme.Const(β))[1][1]
+            @test g ≈ fd rtol=1e-5
+        end
+    end
+
+    @testset "beta_lpdf adjoint" begin
+        for (x, α, β) in [(0.3, 2.0, 5.0), (0.7, 3.0, 2.0)]
+            fd = FiniteDifferences.grad(fdm, x_ -> beta_lpdf(x_, α, β), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, beta_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(α), Enzyme.Const(β))[1][1]
+            @test g ≈ fd rtol=1e-5 atol=1e-8
+        end
+    end
+
+    @testset "student_t_lpdf adjoint" begin
+        for (x, ν, μ, σ) in [(0.5, 3.0, 0.0, 1.0), (1.5, 5.0, 1.0, 2.0)]
+            fd = FiniteDifferences.grad(fdm, x_ -> student_t_lpdf(x_, ν, μ, σ), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, student_t_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(ν), Enzyme.Const(μ), Enzyme.Const(σ))[1][1]
+            @test g ≈ fd rtol=1e-5 atol=1e-8
+        end
+    end
+
+    @testset "lognormal_lpdf adjoint" begin
+        for (x, μ, σ) in [(1.0, 0.0, 1.0), (2.5, 1.0, 0.5)]
+            fd = FiniteDifferences.grad(fdm, x_ -> lognormal_lpdf(x_, μ, σ), x)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, lognormal_lpdf, Enzyme.Active, Enzyme.Active(x), Enzyme.Const(μ), Enzyme.Const(σ))[1][1]
+            @test g ≈ fd rtol=1e-5
+        end
+    end
+
+    @testset "poisson_lpdf adjoint" begin
+        for (x, λ) in [(3, 2.5), (0, 1.0), (10, 5.0)]
+            fd = FiniteDifferences.grad(fdm, λ_ -> poisson_lpdf(x, λ_), λ)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, poisson_lpdf, Enzyme.Active, Enzyme.Const(x), Enzyme.Active(λ))[1][2]
+            @test g ≈ fd rtol=1e-5
+        end
+    end
+
+    @testset "binomial_lpdf adjoint" begin
+        for (x, n, p) in [(5, 10, 0.3), (2, 5, 0.5)]
+            fd = FiniteDifferences.grad(fdm, p_ -> binomial_lpdf(x, n, p_), p)[1]
+            g = Enzyme.autodiff(Enzyme.ReverseWithPrimal, binomial_lpdf, Enzyme.Active, Enzyme.Const(x), Enzyme.Const(n), Enzyme.Active(p))[1][3]
+            @test g ≈ fd rtol=1e-5 atol=1e-8
+        end
+    end
+end
+
 end # @testset "PhaseSkate"
+
+include("test_native.jl")
 
 # ── PosteriorDB validation tests (opt-in) ────────────────────────────────────
 if get(ENV, "POSTERIORDB_TESTS", "false") == "true"
