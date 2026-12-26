@@ -1,6 +1,6 @@
 # PhaseSkate
 
-PhaseSkate is an experimental Bayesian inference package written in Julia. Models are plain Julia functions, differentiated with [Enzyme.jl](https://github.com/EnzymeAD/Enzyme.jl) and sampled using AdvancedHMC.jl. I wanted a reliable, simple interface into Enzyme differentiation.
+PhaseSkate is an experimental Bayesian inference package written in Julia. Models are plain Julia functions, differentiated with [Enzyme.jl](https://github.com/EnzymeAD/Enzyme.jl) and sampled using AdvancedHMC.jl.
 
 Type stability is enforced during model construction to avoid dynamic dispatch and enable efficient gradient evaluation with Enzyme. At construction, PhaseSkate inspects the model's type-inferred Julia IR and rejects unresolved dispatch and calls whose argument types don't guarantee the required domain.
 
