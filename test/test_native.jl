@@ -219,6 +219,24 @@ msg(f) = try f(); "no error" catch e; sprint(showerror, e) end
         end
     end
 
+    @testset "Warmup" begin
+        schedule = PhaseSkate._warmup_schedule
+        @test schedule(1000) == [(100, 25), (50, 50), (100, 100), (200, 200), (500, 500), (50, 0)]   # as in Stan
+        # DynamicHMC needs at least 20 steps per stage
+        valid(warmup, s) = sum(first, s) == warmup && all(((steps, window),) -> steps >= 20 && window <= steps, s)
+        @test all(warmup -> valid(warmup, schedule(warmup)), 20:2100)
+        # a chain that did not move, and fewer draws than parameters, still give a usable metric
+        for draws in (ones(5, 25), randn(40, 25)), metric in (:dense, :diagonal)
+            κ = PhaseSkate._kinetic_energy(draws, metric)
+            @test all(isfinite, κ.W) && isposdef(Matrix(κ.M⁻¹))
+        end
+        m = Model((θ, d) -> normal_lpdf(θ.x, 1.0, 2.0), (x = Reals(),))
+        for warmup in (0, 20, 60)
+            @test mean(sample(m, 4000; warmup, seed=1), :x) ≈ 1.0 atol=0.2
+        end
+        @test_throws ArgumentError sample(m, 10; warmup=19)
+    end
+
     @testset "Slices and buffers check sizes" begin
         B = ParamArray{Unstructured,Reals}(reshape(collect(1.0:6.0), 2, 3))
         @test value(B[:, 2]) == [3.0, 4.0] && value(B[2, 1:2]) == [2.0, 4.0]

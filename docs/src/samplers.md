@@ -1,12 +1,12 @@
 # Sampler
 
-Sampling is done by the NUTS in [AdvancedHMC.jl](https://github.com/TuringLang/AdvancedHMC.jl). PhaseSkate gives it the
-Enzyme gradient and turns the draws back into named parameters. Warmup follows Stan's schedule, but the metric is dense
-by default for models of up to 500 parameters.
+Sampling is done by the NUTS in [DynamicHMC.jl](https://github.com/tpapp/DynamicHMC.jl). PhaseSkate gives it the Enzyme
+gradient, runs the warmup, and turns the draws back into named parameters. Warmup follows Stan's schedule, but the metric
+is dense by default for models of up to 500 parameters.
 
 ```julia
 sample(model, num_samples;
-    warmup = 1000,
+    warmup = 1000,      # 0, or at least 20; the metric is tuned from 60
     chains = 4,
     δ = 0.8,            # target acceptance rate; raise it if there are divergences
     max_depth = 10,
@@ -19,7 +19,7 @@ sample(model, num_samples;
 Each chain starts at the best of ten random points, because a chain that starts somewhere extreme can get stuck. Warmup
 tunes the step size and metric. Points where the log density or gradient isn't finite are rejected.
 
-The gradient itself doesn't allocate, but AdvancedHMC does allocate a few kilobytes per step.
+The gradient itself doesn't allocate, but DynamicHMC does allocate a few vectors per step.
 
 ## Diagnostics
 
