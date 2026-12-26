@@ -31,10 +31,8 @@ include("domains.jl")
 include("typed_lpdfs.jl")
 include("model.jl")
 include("sbc.jl")
-include("compile.jl")
 
-export compile,
-       Model, ParamSpec, Reals, Positive, UnitInterval, Above, Below, Between,
+export Model, ParamSpec, Reals, Positive, UnitInterval, Above, Below, Between,
        Simplex, Ordered, CorrCholesky, CovCholesky, DomainTypeError,
        mul!, buffer, nfree, read_param,
        value, pos, unit, logistic, logit, compl,
