@@ -24,7 +24,6 @@ import Statistics: mean
 include("utilities.jl")
 include("bijections.jl")
 include("lpdfs.jl")
-include("welford.jl")
 include("safe_grads.jl")
 include("hmc.jl")
 include("chains.jl")
@@ -34,24 +33,7 @@ include("model.jl")
 include("sbc.jl")
 include("compile.jl")
 
-"""
-    app(; kwargs...)
-
-Launch the PhaseSkate IDE — a terminal-based environment for Bayesian modeling.
-Requires Tachikoma.jl to be loaded (`using Tachikoma`).
-"""
-function app end
-
-"""
-    dashboard(model::ModelLogDensity, num_samples; kwargs...) → Chains
-    dashboard(chains::Chains; sbc=nothing)
-
-Launch the IDE with a pre-compiled model or existing results.
-Requires Tachikoma.jl to be loaded (`using Tachikoma`).
-"""
-function dashboard end
-
-export app, dashboard, compile,
+export compile,
        Model, ParamSpec, Reals, Positive, UnitInterval, Above, Below, Between,
        Simplex, Ordered, CorrCholesky, CovCholesky, DomainTypeError,
        mul!, buffer, nfree, read_param,

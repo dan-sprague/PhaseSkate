@@ -10,8 +10,8 @@
 # the model's assumptions, in particular how it attributes changes in transmission to
 # individual interventions, have been debated in print since publication.
 #
-#   julia --project=examples -e 'using Pkg; Pkg.instantiate()'
-#   julia --project=examples -t5 examples/covid19.jl
+#   julia -e 'using Pkg; Pkg.add("PosteriorDB")'   # only needed for the data
+#   julia --project=. -t5 examples/covid19.jl
 
 using PhaseSkate
 using PosteriorDB: PosteriorDB

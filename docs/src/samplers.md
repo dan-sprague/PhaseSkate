@@ -1,7 +1,8 @@
 # Sampler
 
-There's one sampler: NUTS, modelled on Stan's. It picks draws, checks for U-turns and schedules warmup the same way.
-The main difference is that it uses a dense metric by default for models of up to 500 parameters.
+Sampling is done by the NUTS in [AdvancedHMC.jl](https://github.com/TuringLang/AdvancedHMC.jl). PhaseSkate gives it the
+Enzyme gradient and turns the draws back into named parameters. Warmup follows Stan's schedule, but the metric is dense
+by default for models of up to 500 parameters.
 
 ```julia
 sample(model, num_samples;
@@ -15,14 +16,17 @@ sample(model, num_samples;
 )
 ```
 
-Warmup tunes the step size and metric. Points where the log density or gradient isn't finite are rejected.
+Each chain starts at the best of ten random points, because a chain that starts somewhere extreme can get stuck. Warmup
+tunes the step size and metric. Points where the log density or gradient isn't finite are rejected.
+
+The gradient itself doesn't allocate, but AdvancedHMC does allocate a few kilobytes per step.
 
 ## Diagnostics
 
 Print the result to see R-hat and effective sample size for each parameter. Values worth a second look (R-hat above
 1.01, ESS below 400) are highlighted.
 
-Divergences are printed while sampling but not saved, so note them at the time.
+The number of divergences is printed after sampling but not saved, so note it at the time.
 
 ```julia
 diagnostics(ch)      # the table as vectors

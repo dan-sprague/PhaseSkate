@@ -49,4 +49,4 @@ samples(ch, :mu)         # raw draws
 min_ess(ch)
 ```
 
-Before trusting the results, look at R-hat, the effective sample sizes, and the divergence count printed while sampling.
+Before trusting the results, look at R-hat, the effective sample sizes, and the divergence count printed after sampling.

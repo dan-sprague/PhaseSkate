@@ -1,6 +1,0 @@
-[deps]
-PhaseSkate = "d9f16b3c-1d8e-11eb-0a9c-5b1e7cfae1b2"
-PosteriorDB = "1c4bc282-d2f5-44f9-b6d1-8c4424a23ad4"
-
-[sources]
-PhaseSkate = {path = ".."}

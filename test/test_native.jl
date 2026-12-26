@@ -242,6 +242,23 @@ msg(f) = try f(); "no error" catch e; sprint(showerror, e) end
         @test mean(ch, :b) ≈ (D.X'D.X + mean(ch, :t)^2 * I) \ (D.X'D.y) atol=0.02
     end
 
+    @testset "Chains recover from bad random starts" begin
+        # For |θ| > 1 the residuals grow exponentially, and a chain that starts there never gets out.
+        function arma(p, d)
+            lp = normal_lpdf(p.ϕ, 0.0, 2.0) + normal_lpdf(p.θ, 0.0, 2.0)
+            err = zero(p.ϕ)
+            for t in 2:length(d.y)
+                err = d.y[t] - p.ϕ * d.y[t-1] - p.θ * err
+                lp += normal_lpdf(err, 0.0, 1.0)
+            end
+            return lp
+        end
+        y = zeros(200); e = randn(200)
+        for t in 2:200; y[t] = 0.5y[t-1] + 0.3e[t-1] + e[t]; end
+        ch = sample(Model(arma, (ϕ = Reals(), θ = Reals()), (; y)), 200; warmup=300, chains=40, seed=1)
+        @test all(diagnostics(ch).rhat .< 1.05)
+    end
+
     @testset "Bounded vectors sample the right posterior" begin
         half(θ, d) = (lp = 0.0; for x in θ.s; lp += normal_lpdf(x, 0.0, 1.0); end; lp)
         for ad in (:forward, :reverse)

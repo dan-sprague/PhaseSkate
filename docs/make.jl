@@ -22,7 +22,7 @@ makedocs(
     ],
 )
 
-# Copy static assets that VitePress doesn't bundle (e.g. .cast files)
+# Copy static assets that VitePress doesn't bundle
 let build_assets = joinpath(@__DIR__, "build", "1", "assets")
     if isdir(build_assets)
         for f in readdir(joinpath(@__DIR__, "src", "assets"))

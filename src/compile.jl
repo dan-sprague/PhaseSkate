@@ -264,7 +264,7 @@ function _write_project(build_dir::String, libs::Dict{String,String}, enzyme_pat
     LLVM = "929cbde3-209d-540e-8aea-75f648917ca0"
     LLVMExtra_jll = "dad2f222-ce93-54a1-a47d-0025e8a3acab"
     Preferences = "21216c6a-2e73-6563-6e65-726566657250"
-    PhaseSkate = "b2669007-1cce-4dba-a404-52a49cb6e0db"
+    PhaseSkate = "d9f16b3c-1d8e-11eb-0a9c-5b1e7cfae1b2"
     SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 
     [sources.PhaseSkate]

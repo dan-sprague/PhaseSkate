@@ -100,6 +100,6 @@ This is one model on one machine, not a benchmark, so there are no timings.
 ## Running it
 
 ```
-julia --project=examples -e 'using Pkg; Pkg.instantiate()'
-julia --project=examples -t5 examples/covid19.jl
+julia -e 'using Pkg; Pkg.add("PosteriorDB")'   # only needed for the data
+julia --project=. -t5 examples/covid19.jl
 ```
